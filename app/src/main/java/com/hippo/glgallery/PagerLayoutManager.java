@@ -1415,6 +1415,33 @@ class PagerLayoutManager extends GalleryView.LayoutManager implements GalleryPag
         mGalleryView.requestFill();
     }
 
+    private volatile java.util.Set<Integer> mSkippedPages;
+
+    @Override
+    public void setSkippedPages(java.util.Set<Integer> skippedPages) {
+        mSkippedPages = skippedPages;
+    }
+
+    private int resolveSkipTarget(int startIndex, boolean goingNext, int size, int[] outSkippedCount) {
+        java.util.Set<Integer> skipped = mSkippedPages;
+        if (skipped == null || skipped.isEmpty()) {
+            outSkippedCount[0] = 0;
+            return startIndex;
+        }
+        int idx = startIndex;
+        int count = 0;
+        while (idx >= 0 && idx < size && skipped.contains(idx)) {
+            count++;
+            if (goingNext) {
+                idx = mDoublePageMode ? idx + getPairSize(idx) : idx + 1;
+            } else {
+                idx = mDoublePageMode ? getPairStart(idx - 1) : idx - 1;
+            }
+        }
+        outSkippedCount[0] = count;
+        return idx;
+    }
+
     private static final long REPEAT_WAIT_TIMEOUT_MS = 400L;
     private long mRepeatWaitStartTime = 0L;
     private int mRepeatWaitTargetIndex = GalleryPageView.INVALID_INDEX;
@@ -1473,7 +1500,21 @@ class PagerLayoutManager extends GalleryView.LayoutManager implements GalleryPag
             index = mDoublePageMode ? mIndex + getPairSize(mIndex) : mIndex + 1;
         }
 
-        if (index >= 0 && index < mAdapter.size()) {
+        int size = mAdapter.size();
+        if (index >= 0 && index < size) {
+            int[] skippedCount = new int[1];
+            int target = resolveSkipTarget(index, goingNext, size, skippedCount);
+            if (skippedCount[0] > 0) {
+                if (target >= 0 && target < size) {
+                    mRepeatWaitStartTime = 0L;
+                    mRepeatWaitTargetIndex = GalleryPageView.INVALID_INDEX;
+                    mGalleryView.notifySkippedSimilarPages(skippedCount[0]);
+                    setCurrentIndex(target);
+                } else {
+                    mGalleryView.notifySkippedSimilarPages(skippedCount[0]);
+                }
+                return;
+            }
             if (waitIfNotLoaded && shouldWaitForTargetPage(goingNext, index)) {
                 return;
             }
@@ -1503,7 +1544,21 @@ class PagerLayoutManager extends GalleryView.LayoutManager implements GalleryPag
             index = mDoublePageMode ? getPairStart(mIndex - 1) : mIndex - 1;
         }
 
-        if (index >= 0 && index < mAdapter.size()) {
+        int size = mAdapter.size();
+        if (index >= 0 && index < size) {
+            int[] skippedCount = new int[1];
+            int target = resolveSkipTarget(index, goingNext, size, skippedCount);
+            if (skippedCount[0] > 0) {
+                if (target >= 0 && target < size) {
+                    mRepeatWaitStartTime = 0L;
+                    mRepeatWaitTargetIndex = GalleryPageView.INVALID_INDEX;
+                    mGalleryView.notifySkippedSimilarPages(skippedCount[0]);
+                    setCurrentIndex(target);
+                } else {
+                    mGalleryView.notifySkippedSimilarPages(skippedCount[0]);
+                }
+                return;
+            }
             if (waitIfNotLoaded && shouldWaitForTargetPage(goingNext, index)) {
                 return;
             }

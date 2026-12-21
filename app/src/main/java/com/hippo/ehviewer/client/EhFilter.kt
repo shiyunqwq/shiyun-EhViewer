@@ -96,14 +96,19 @@ object EhFilter {
                 }
 
                 MODE_TAG -> {
-                    val index = text.indexOf(':')
-                    if (index > 0) {
-                        EhTagDatabase.getTranslation(
-                            EhTagDatabase.namespaceToPrefix(text.substring(0, index)),
-                            text.substring(index + 1),
-                        )?.let {
-                            text = "$text ($it)"
+                    val parsed = parseConditionalTagRule(text)
+                    if (parsed != null) {
+                        val parts = ArrayList<String>()
+                        parsed.first.forEachIndexed { idx, t ->
+                            val prefix = if (idx == 0) "" else "+"
+                            parts.add("$prefix${translateSingleTag(t)}")
                         }
+                        parsed.second.forEach { t ->
+                            parts.add("-${translateSingleTag(t)}")
+                        }
+                        text = parts.joinToString(" ")
+                    } else {
+                        text = translateSingleTag(text)
                     }
                 }
             }
@@ -277,6 +282,90 @@ object EhFilter {
         }
     }
 
+    private fun translateSingleTag(raw: String): String {
+        val index = raw.indexOf(':')
+        if (index > 0) {
+            EhTagDatabase.getTranslation(
+                EhTagDatabase.namespaceToPrefix(raw.substring(0, index)),
+                raw.substring(index + 1),
+            )?.let {
+                return "$raw ($it)"
+            }
+        }
+        return raw
+    }
+
+    /**
+     * Parses a conditional tag filter rule such as:
+     *   "male:yaoi -male:tomgirl"
+     *   "yaoi -tomgirl -crossdressing"
+     *   "yaoi +bara -tomgirl"
+     * Returns Pair(requiredTags, excludedTags) if conditional operators are present,
+     * or null if this is a plain single tag filter.
+     */
+    private fun parseConditionalTagRule(ruleText: String?): Pair<List<String>, List<String>>? {
+        if (ruleText.isNullOrBlank()) return null
+        val trimmed = ruleText.trim()
+        val hasOperator = trimmed.startsWith("-") ||
+            trimmed.startsWith("+") ||
+            trimmed.contains(" -") ||
+            trimmed.contains(" +")
+        if (!hasOperator) return null
+
+        val required = ArrayList<String>()
+        val excluded = ArrayList<String>()
+        val parts = trimmed.split(Regex("(?=(?:^|\s)[+-])"))
+        for (rawPart in parts) {
+            val part = rawPart.trim()
+            if (part.isEmpty()) continue
+            when {
+                part.startsWith("-") -> {
+                    val t = part.substring(1).trim().trim('"')
+                    if (t.isNotEmpty()) excluded.add(t)
+                }
+                part.startsWith("+") -> {
+                    val t = part.substring(1).trim().trim('"')
+                    if (t.isNotEmpty()) required.add(t)
+                }
+                else -> {
+                    val t = part.trim('"')
+                    if (t.isNotEmpty()) required.add(t)
+                }
+            }
+        }
+        return if (required.isEmpty() && excluded.isEmpty()) null else Pair(required, excluded)
+    }
+
+    private fun matchTagRule(tags: Array<String>, filterText: String?): Boolean {
+        val parsed = parseConditionalTagRule(filterText)
+        if (parsed == null) {
+            for (tag in tags) {
+                if (matchTag(tag, filterText)) return true
+            }
+            return false
+        }
+        val (required, excluded) = parsed
+        if (required.isEmpty()) return false
+        for (req in required) {
+            var found = false
+            for (tag in tags) {
+                if (matchTag(tag, req)) {
+                    found = true
+                    break
+                }
+            }
+            if (!found) return false
+        }
+        for (exc in excluded) {
+            for (tag in tags) {
+                if (matchTag(tag, exc)) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
     @Synchronized
     fun filterTag(info: GalleryInfo?): Boolean {
         if (null == info) {
@@ -287,15 +376,13 @@ object EhFilter {
         val tags = info.simpleTags
         val filters: List<Filter> = mTagFilterList
         if (null != tags && filters.isNotEmpty()) {
-            for (tag in tags) {
-                var i = 0
-                val n = filters.size
-                while (i < n) {
-                    if (filters[i].enable!! && matchTag(tag, filters[i].text)) {
-                        return false
-                    }
-                    i++
+            var i = 0
+            val n = filters.size
+            while (i < n) {
+                if (filters[i].enable!! && matchTagRule(tags, filters[i].text)) {
+                    return false
                 }
+                i++
             }
         }
         return true

@@ -253,6 +253,7 @@ public final class GalleryView extends GLView implements GestureRecognizer.Liste
             mPagerLayoutManager.setDoublePageOffset(mDoublePageOffset);
             mPagerLayoutManager.setDoublePageGap(mDoublePageGap);
             mPagerLayoutManager.setSpreadPages(mSpreadPages);
+            if (mSkippedPages != null) mPagerLayoutManager.setSkippedPages(mSkippedPages);
         }
     }
 
@@ -423,6 +424,24 @@ public final class GalleryView extends GLView implements GestureRecognizer.Liste
 
     public void setCurrentPage(int page) {
         postMethod(METHOD_SET_CURRENT_PAGE, page);
+    }
+
+    private volatile java.util.Set<Integer> mSkippedPages;
+
+    public void setSkippedPages(java.util.Set<Integer> skippedPages) {
+        mSkippedPages = skippedPages;
+        if (mPagerLayoutManager != null) {
+            mPagerLayoutManager.setSkippedPages(skippedPages);
+        }
+        if (mLayoutManager != null) {
+            mLayoutManager.setSkippedPages(skippedPages);
+        }
+    }
+
+    void notifySkippedSimilarPages(int count) {
+        if (mListener != null && count > 0) {
+            mListener.onSkippedSimilarPages(count);
+        }
     }
 
     public void pageLeft() {
@@ -1244,6 +1263,9 @@ public final class GalleryView extends GLView implements GestureRecognizer.Liste
 
         default void onTryNextGallery() {
         }
+
+        default void onSkippedSimilarPages(int count) {
+        }
     }
 
     public static class Builder {
@@ -1460,6 +1482,9 @@ public final class GalleryView extends GLView implements GestureRecognizer.Liste
 
         public void onPageRight(boolean waitIfNotLoaded) {
             onPageRight();
+        }
+
+        public void setSkippedPages(java.util.Set<Integer> skippedPages) {
         }
 
         public abstract boolean isTapOrPressDisable();

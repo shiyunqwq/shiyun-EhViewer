@@ -885,4 +885,10 @@
     <string name="download_label_rule_lang_fr">French</string>
     <string name="download_label_rule_need_condition">Please configure at least one condition</string>
     <string name="download_label_rule_invalid_pages">Min pages cannot be greater than max pages</string>
+    <string name="settings_read_skip_similar_pages">Skip similar/duplicate pages (downloaded only)</string>
+    <string name="settings_read_skip_similar_sensitivity">Sensitivity</string>
+    <string name="settings_read_skip_similar_conservative">Conservative (textless / near-exact)</string>
+    <string name="settings_read_skip_similar_standard">Standard (recommended)</string>
+    <string name="settings_read_skip_similar_aggressive">Aggressive (more outfit diffs)</string>
+    <string name="skipped_similar_pages_toast">Skipped %1$d similar page(s)</string>
 </resources>

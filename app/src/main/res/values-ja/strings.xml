@@ -723,4 +723,10 @@
     <string name="download_label_rule_lang_fr">フランス語</string>
     <string name="download_label_rule_need_condition">少なくとも1つの条件を設定してください</string>
     <string name="download_label_rule_invalid_pages">最小ページ数は最大ページ数以下にしてください</string>
+    <string name="settings_read_skip_similar_pages">類似・重複ページをスキップ（ダウンロード済みのみ）</string>
+    <string name="settings_read_skip_similar_sensitivity">スキップ感度</string>
+    <string name="settings_read_skip_similar_conservative">控えめ（文字なし版・ほぼ同一のみ）</string>
+    <string name="settings_read_skip_similar_standard">標準（おすすめ）</string>
+    <string name="settings_read_skip_similar_aggressive">強め（服装差分も多めにスキップ）</string>
+    <string name="skipped_similar_pages_toast">類似ページを %1$d 枚スキップしました</string>
 </resources>

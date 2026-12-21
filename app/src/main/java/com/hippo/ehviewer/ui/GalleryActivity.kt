@@ -101,6 +101,7 @@ import com.hippo.ehviewer.download.DownloadManager
 import com.hippo.ehviewer.gallery.ArchiveGalleryProvider
 import com.hippo.ehviewer.gallery.EhGalleryProvider
 import com.hippo.ehviewer.gallery.GalleryProvider2
+import com.hippo.ehviewer.gallery.SimilarPageDetector
 import com.hippo.ehviewer.ui.reader.ReaderSidebarAdapter
 import com.hippo.ehviewer.widget.GalleryGuideView
 import com.hippo.ehviewer.widget.GalleryHeader
@@ -719,6 +720,30 @@ class GalleryActivity :
         updateProgress()
         updateReaderSidebarData(forceCenter = true)
         ensureReaderPreviewMetadata()
+        refreshSimilarPageSkip()
+    }
+
+    private var mSimilarScanJob: Job? = null
+    private var mSkipToast: Toast? = null
+
+    private fun refreshSimilarPageSkip() {
+        mSimilarScanJob?.cancel()
+        mSimilarScanJob = null
+        if (!Settings.skipSimilarPages) {
+            mGalleryView?.setSkippedPages(emptySet())
+            return
+        }
+        val gid = mGalleryInfo?.gid ?: return
+        val pageCount = mSize
+        if (mAction != ACTION_EH || pageCount <= 1) {
+            mGalleryView?.setSkippedPages(emptySet())
+            return
+        }
+        val sensitivity = Settings.skipSimilarSensitivity
+        mSimilarScanJob = lifecycleScope.launch {
+            val skipped = SimilarPageDetector.detectForCurrentGallery(gid, pageCount, sensitivity)
+            mGalleryView?.setSkippedPages(skipped)
+        }
     }
 
     private fun updateDoublePageMode() {
@@ -788,6 +813,8 @@ class GalleryActivity :
     }
 
     override fun onDestroy() {
+        mSimilarScanJob?.cancel()
+        mSimilarScanJob = null
         super.onDestroy()
         mAutoTransferJob?.cancel()
         mGLRootView = null
@@ -1694,6 +1721,19 @@ class GalleryActivity :
         SimpleHandler.getInstance().post(task)
     }
 
+    override fun onSkippedSimilarPages(count: Int) {
+        runOnUiThread {
+            if (isFinishing) return@runOnUiThread
+            mSkipToast?.cancel()
+            mSkipToast = Toast.makeText(
+                this,
+                getString(R.string.skipped_similar_pages_toast, count),
+                Toast.LENGTH_SHORT,
+            )
+            mSkipToast?.show()
+        }
+    }
+
     private fun showSlider(sliderPanel: View) {
         if (null != mSeekBarPanelAnimator) {
             mSeekBarPanelAnimator!!.cancel()
@@ -2077,6 +2117,9 @@ class GalleryActivity :
         private val mDoublePageOffset: SwitchCompat = view.findViewById(R.id.double_page_offset)
         private val mDoublePageGapLayout: ViewGroup = view.findViewById(R.id.double_page_gap_layout)
         private val mDoublePageGap: SeekBar = view.findViewById(R.id.double_page_gap)
+        private val mSkipSimilarPages: SwitchCompat = view.findViewById(R.id.skip_similar_pages)
+        private val mSkipSimilarSensitivityLayout: ViewGroup = view.findViewById(R.id.skip_similar_sensitivity_layout)
+        private val mSkipSimilarSensitivity: Spinner = view.findViewById(R.id.skip_similar_sensitivity)
 
         init {
             mScreenRotation.setSelection(Settings.screenRotation)
@@ -2118,6 +2161,25 @@ class GalleryActivity :
             }
             mScreenLightness.progress = Settings.screenLightness
             mScreenLightness.visibility = if (Settings.customScreenLightness) View.VISIBLE else View.GONE
+            val sensitivityLabels = arrayOf(
+                getString(R.string.settings_read_skip_similar_conservative),
+                getString(R.string.settings_read_skip_similar_standard),
+                getString(R.string.settings_read_skip_similar_aggressive),
+            )
+            val sensAdapter = android.widget.ArrayAdapter(
+                view.context,
+                android.R.layout.simple_spinner_item,
+                sensitivityLabels,
+            ).apply {
+                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            mSkipSimilarSensitivity.adapter = sensAdapter
+            mSkipSimilarSensitivity.setSelection(Settings.skipSimilarSensitivity.coerceIn(0, 2))
+            mSkipSimilarPages.isChecked = Settings.skipSimilarPages
+            mSkipSimilarSensitivityLayout.visibility = if (Settings.skipSimilarPages) View.VISIBLE else View.GONE
+            mSkipSimilarPages.setOnCheckedChangeListener { _: CompoundButton?, isChecked: Boolean ->
+                mSkipSimilarSensitivityLayout.visibility = if (isChecked) View.VISIBLE else View.GONE
+            }
         }
 
         override fun onClick(dialog: DialogInterface, which: Int) {
@@ -2212,6 +2274,15 @@ class GalleryActivity :
             updateDoublePageMode()
             updateSlider()
             updateProgress()
+            val oldSkipSimilar = Settings.skipSimilarPages
+            val oldSkipSensitivity = Settings.skipSimilarSensitivity
+            val newSkipSimilar = mSkipSimilarPages.isChecked
+            val newSkipSensitivity = mSkipSimilarSensitivity.selectedItemPosition.coerceIn(0, 2)
+            Settings.putSkipSimilarPages(newSkipSimilar)
+            Settings.putSkipSimilarSensitivity(newSkipSensitivity)
+            if (oldSkipSimilar != newSkipSimilar || oldSkipSensitivity != newSkipSensitivity) {
+                refreshSimilarPageSkip()
+            }
             updateReaderSidebarData(forceCenter = !mSidebarUserHasScrolled)
             if (oldReadingFullscreen != readingFullscreen || oldReadTheme != readTheme) {
                 recreate()

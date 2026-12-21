@@ -1068,7 +1068,15 @@ class GalleryListScene :
             }
         }
 
-        var filterChanged = false
+        val initialBlocked = LinkedHashSet<String>()
+        val pendingBlocked = LinkedHashSet<String>()
+        for (token in tokens) {
+            if (EhFilter.hasTitleFilter(token)) {
+                initialBlocked.add(token)
+                pendingBlocked.add(token)
+            }
+        }
+
         for (token in tokens) {
             val chip = inflater.inflate(R.layout.item_gallery_tag, wrapLayout, false) as TextView
             chip.isSingleLine = false
@@ -1076,25 +1084,16 @@ class GalleryListScene :
             chip.ellipsize = null
             chip.isClickable = true
             chip.isFocusable = true
-            updateChipAppearance(chip, token, EhFilter.hasTitleFilter(token))
+            updateChipAppearance(chip, token, pendingBlocked.contains(token))
             chip.setOnClickListener {
-                if (EhFilter.hasTitleFilter(token)) {
-                    if (EhFilter.deleteTitleFilter(token)) {
-                        filterChanged = true
-                        updateChipAppearance(chip, token, false)
-                        showTip(R.string.filter_removed, LENGTH_SHORT)
-                    }
+                val nowBlocked = if (pendingBlocked.contains(token)) {
+                    pendingBlocked.remove(token)
+                    false
                 } else {
-                    val filter = Filter().apply {
-                        mode = EhFilter.MODE_TITLE
-                        text = token
-                    }
-                    if (EhFilter.addFilter(filter)) {
-                        filterChanged = true
-                        updateChipAppearance(chip, token, true)
-                        showTip(R.string.filter_added, LENGTH_SHORT)
-                    }
+                    pendingBlocked.add(token)
+                    true
                 }
+                updateChipAppearance(chip, token, nowBlocked)
             }
             wrapLayout.addView(chip)
         }
@@ -1120,9 +1119,33 @@ class GalleryListScene :
         AlertDialog.Builder(context)
             .setTitle(R.string.filter_title_action)
             .setView(scrollView)
-            .setPositiveButton(android.R.string.ok, null)
-            .setOnDismissListener {
-                if (filterChanged) {
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                var addedCount = 0
+                var removedCount = 0
+                for (token in tokens) {
+                    val wasBlocked = initialBlocked.contains(token)
+                    val wantBlocked = pendingBlocked.contains(token)
+                    if (!wasBlocked && wantBlocked) {
+                        val filter = Filter().apply {
+                            mode = EhFilter.MODE_TITLE
+                            text = token
+                        }
+                        if (EhFilter.addFilter(filter)) {
+                            addedCount++
+                        }
+                    } else if (wasBlocked && !wantBlocked) {
+                        if (EhFilter.deleteTitleFilter(token)) {
+                            removedCount++
+                        }
+                    }
+                }
+                if (addedCount > 0 || removedCount > 0) {
+                    if (addedCount > 0) {
+                        showTip(R.string.filter_added, LENGTH_SHORT)
+                    } else {
+                        showTip(R.string.filter_removed, LENGTH_SHORT)
+                    }
                     mHelper?.removeDataIf { it != null && !EhFilter.filterTitle(it) }
                 }
             }
