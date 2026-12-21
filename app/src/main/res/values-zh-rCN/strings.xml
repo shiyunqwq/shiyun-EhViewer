@@ -817,4 +817,5 @@
     <string name="skipped_similar_pages_toast">已跳过 %1$d 张相似页</string>
     <string name="similar_pages_detected_toast">检测到 %1$d 张相似页，翻页将自动跳过</string>
     <string name="similar_pages_none_toast">当前画廊未检测到相似页</string>
+    <string name="similar_pages_not_downloaded_toast">当前画廊未下载到本地，跳过相似页仅对已下载画廊生效</string>
 </resources>

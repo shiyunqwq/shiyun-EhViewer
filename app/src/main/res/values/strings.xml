@@ -893,4 +893,5 @@
     <string name="skipped_similar_pages_toast">Skipped %1$d similar page(s)</string>
     <string name="similar_pages_detected_toast">Found %1$d similar page(s), will auto-skip</string>
     <string name="similar_pages_none_toast">No similar pages found in this gallery</string>
+    <string name="similar_pages_not_downloaded_toast">Gallery not downloaded locally (skip only works for downloaded galleries)</string>
 </resources>

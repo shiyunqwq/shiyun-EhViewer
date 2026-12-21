@@ -751,15 +751,37 @@ class GalleryActivity :
         mLastSimilarScanKey = scanKey
         mSimilarScanJob?.cancel()
         mSimilarScanJob = lifecycleScope.launch {
-            val skipped = SimilarPageDetector.detectForCurrentGallery(gid, pageCount, sensitivity)
-            mSkippedPages = skipped
-            mGalleryView?.setSkippedPages(skipped)
+            val result = SimilarPageDetector.detectForCurrentGallery(
+                gid = gid,
+                pageCount = pageCount,
+                sensitivity = sensitivity,
+                onPartialUpdate = { partial ->
+                    runOnUiThread {
+                        if (!isFinishing) {
+                            mSkippedPages = partial
+                            mGalleryView?.setSkippedPages(partial)
+                        }
+                    }
+                },
+            )
+            mSkippedPages = result.skippedPages
+            mGalleryView?.setSkippedPages(result.skippedPages)
             if (isFinishing) return@launch
-            if (skipped.isNotEmpty()) {
+            if (!result.downloaded) {
+                if (fromUserToggle) {
+                    mSkipToast?.cancel()
+                    mSkipToast = Toast.makeText(
+                        this@GalleryActivity,
+                        getString(R.string.similar_pages_not_downloaded_toast),
+                        Toast.LENGTH_SHORT,
+                    )
+                    mSkipToast?.show()
+                }
+            } else if (result.skippedPages.isNotEmpty()) {
                 mSkipToast?.cancel()
                 mSkipToast = Toast.makeText(
                     this@GalleryActivity,
-                    getString(R.string.similar_pages_detected_toast, skipped.size),
+                    getString(R.string.similar_pages_detected_toast, result.skippedPages.size),
                     Toast.LENGTH_SHORT,
                 )
                 mSkipToast?.show()

@@ -1,7 +1,8 @@
 /*
  * Per-gallery downloaded similar/duplicate page detector.
  * Scans ONLY the currently opened downloaded gallery on a background IO thread
- * using tiny downsampled thumbnails (never pre-scans other galleries).
+ * using fast single-pass downsampled thumbnails and streams skipped pages live
+ * as they are discovered (never pre-scans other galleries).
  */
 package com.hippo.ehviewer.gallery
 
@@ -25,6 +26,12 @@ object SimilarPageDetector {
     const val SENSITIVITY_STANDARD = 1     // Textless + light clothing/expression diffs
     const val SENSITIVITY_AGGRESSIVE = 2   // More clothing/outfit diffs
 
+    data class ScanResult(
+        val downloaded: Boolean,
+        val scannedFiles: Int,
+        val skippedPages: Set<Int>,
+    )
+
     private data class PageFingerprint(
         val index: Int,
         val lumHash: Long,
@@ -32,36 +39,47 @@ object SimilarPageDetector {
         val aspectRatio: Float,
     )
 
-    private val cache = LruCache<String, Set<Int>>(6)
+    private val cache = LruCache<String, ScanResult>(6)
 
     suspend fun detectForCurrentGallery(
         gid: Long,
         pageCount: Int,
         sensitivity: Int,
-    ): Set<Int> = withContext(Dispatchers.IO) {
-        if (gid <= 0L || pageCount <= 1) return@withContext emptySet()
+        onPartialUpdate: (Set<Int>) -> Unit = {},
+    ): ScanResult = withContext(Dispatchers.IO) {
+        if (gid <= 0L || pageCount <= 1) {
+            return@withContext ScanResult(downloaded = false, scannedFiles = 0, skippedPages = emptySet())
+        }
         val cacheKey = "${gid}_${pageCount}_${sensitivity}"
         synchronized(cache) {
-            cache.get(cacheKey)?.let { return@withContext it }
+            cache.get(cacheKey)?.let {
+                onPartialUpdate(it.skippedPages)
+                return@withContext it
+            }
         }
 
-        val dir = SpiderDen.getGalleryDownloadDir(gid) ?: return@withContext emptySet()
-        if (!dir.isDirectory) return@withContext emptySet()
+        val dir = SpiderDen.getGalleryDownloadDir(gid)
+            ?: return@withContext ScanResult(downloaded = false, scannedFiles = 0, skippedPages = emptySet())
+        if (!dir.isDirectory) {
+            return@withContext ScanResult(downloaded = false, scannedFiles = 0, skippedPages = emptySet())
+        }
 
         currentCoroutineContext().ensureActive()
-        val files = dir.listFiles() ?: return@withContext emptySet()
-        val pageFiles = HashMap<Int, UniFile>(files.size)
-        for (f in files) {
-            val name = f.name ?: continue
-            val dot = name.lastIndexOf('.')
-            if (dot <= 0) continue
-            val stem = name.substring(0, dot)
-            val ext = name.substring(dot).lowercase(Locale.ROOT)
-            if (ext !in IMAGE_EXTENSIONS) continue
-            val num = stem.toIntOrNull() ?: continue
-            val idx = num - 1
-            if (idx in 0 until pageCount) {
-                pageFiles[idx] = f
+        val files = dir.listFiles()
+        val pageFiles = HashMap<Int, UniFile>(files?.size ?: 0)
+        if (files != null) {
+            for (f in files) {
+                val name = f.name ?: continue
+                val dot = name.lastIndexOf('.')
+                if (dot <= 0) continue
+                val stem = name.substring(0, dot)
+                val ext = name.substring(dot).lowercase(Locale.ROOT)
+                if (ext !in IMAGE_EXTENSIONS) continue
+                val num = stem.toIntOrNull() ?: continue
+                val idx = num - 1
+                if (idx in 0 until pageCount) {
+                    pageFiles[idx] = f
+                }
             }
         }
         if (pageFiles.isEmpty()) {
@@ -73,15 +91,18 @@ object SimilarPageDetector {
                 }
             }
         }
-        if (pageFiles.size <= 1) return@withContext emptySet()
+        if (pageFiles.size <= 1) {
+            return@withContext ScanResult(downloaded = pageFiles.isNotEmpty(), scannedFiles = pageFiles.size, skippedPages = emptySet())
+        }
 
         val kept = ArrayList<PageFingerprint>(pageFiles.size)
         val skipped = HashSet<Int>()
+        var lastPublishedCount = 0
 
         for (index in 0 until pageCount) {
             currentCoroutineContext().ensureActive()
             val file = pageFiles[index] ?: continue
-            val fp = computeFingerprint(file, index) ?: continue
+            val fp = computeFingerprintFast(file, index) ?: continue
 
             var isDup = false
             for (prev in kept) {
@@ -92,12 +113,19 @@ object SimilarPageDetector {
             }
             if (isDup) {
                 skipped.add(index)
+                // Stream live updates immediately so large galleries start skipping right away
+                if (skipped.size - lastPublishedCount >= 1) {
+                    lastPublishedCount = skipped.size
+                    onPartialUpdate(Collections.unmodifiableSet(HashSet(skipped)))
+                }
             } else {
                 kept.add(fp)
             }
         }
 
-        val result = Collections.unmodifiableSet(skipped)
+        val finalSet = Collections.unmodifiableSet(HashSet(skipped))
+        onPartialUpdate(finalSet)
+        val result = ScanResult(downloaded = true, scannedFiles = pageFiles.size, skippedPages = finalSet)
         synchronized(cache) {
             cache.put(cacheKey, result)
         }
@@ -113,42 +141,43 @@ object SimilarPageDetector {
 
         return when (sensitivity) {
             SENSITIVITY_CONSERVATIVE -> {
-                lumDist <= 3 || (lumDist <= 5 && edgeDist <= 7)
+                lumDist <= 4 || (lumDist <= 6 && edgeDist <= 8)
             }
             SENSITIVITY_AGGRESSIVE -> {
-                (lumDist <= 11 && edgeDist <= 13) || (edgeDist <= 8 && lumDist <= 15)
+                (lumDist <= 12 && edgeDist <= 14) || (edgeDist <= 9 && lumDist <= 16)
             }
             else -> {
                 // SENSITIVITY_STANDARD
-                (lumDist <= 8 && edgeDist <= 10) || (lumDist <= 5 && edgeDist <= 12)
+                (lumDist <= 9 && edgeDist <= 11) || (lumDist <= 6 && edgeDist <= 13)
             }
         }
     }
 
-    private fun computeFingerprint(file: UniFile, index: Int): PageFingerprint? {
+    /**
+     * Single-pass fast thumbnail decode (1 openInputStream per file instead of 2)
+     * so even 500+ page Fanbox compilations on Android SAF scan rapidly.
+     */
+    private fun computeFingerprintFast(file: UniFile, index: Int): PageFingerprint? {
         return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            file.openInputStream().use { input ->
-                BitmapFactory.decodeStream(input, null, bounds)
-            }
-            val origW = bounds.outWidth
-            val origH = bounds.outHeight
-            if (origW <= 0 || origH <= 0) return null
-
-            var sample = 1
-            val minDim = minOf(origW, origH)
-            while (minDim / (sample * 2) >= 48) {
-                sample *= 2
-            }
-
             val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = sample
+                inSampleSize = 8
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
-            val rawBmp = file.openInputStream().use { input ->
+            var rawBmp = file.openInputStream().use { input ->
                 BitmapFactory.decodeStream(input, null, decodeOpts)
-            } ?: return null
+            }
+            if (rawBmp == null || rawBmp.width < 16 || rawBmp.height < 16) {
+                rawBmp?.recycle()
+                val fallbackOpts = BitmapFactory.Options().apply {
+                    inSampleSize = 2
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                rawBmp = file.openInputStream().use { input ->
+                    BitmapFactory.decodeStream(input, null, fallbackOpts)
+                } ?: return null
+            }
 
+            val aspect = rawBmp.width.toFloat() / rawBmp.height.toFloat().coerceAtLeast(1f)
             val small = Bitmap.createScaledBitmap(rawBmp, 18, 16, true)
             if (small != rawBmp) rawBmp.recycle()
 
@@ -223,12 +252,12 @@ object SimilarPageDetector {
                 index = index,
                 lumHash = lumHash,
                 edgeHash = edgeHash,
-                aspectRatio = origW.toFloat() / origH.toFloat(),
+                aspectRatio = aspect,
             )
         } catch (_: Throwable) {
             null
         }
     }
 
-    private val IMAGE_EXTENSIONS = setOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
+    private val IMAGE_EXTENSIONS = setOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif", ".heic", ".heif")
 }

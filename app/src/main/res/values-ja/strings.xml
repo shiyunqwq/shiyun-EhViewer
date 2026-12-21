@@ -731,4 +731,5 @@
     <string name="skipped_similar_pages_toast">類似ページを %1$d 枚スキップしました</string>
     <string name="similar_pages_detected_toast">類似ページを %1$d 枚検出しました（自動スキップ）</string>
     <string name="similar_pages_none_toast">このギャラリーに類似ページはありません</string>
+    <string name="similar_pages_not_downloaded_toast">未ダウンロードのギャラリーのためスキップできません</string>
 </resources>
