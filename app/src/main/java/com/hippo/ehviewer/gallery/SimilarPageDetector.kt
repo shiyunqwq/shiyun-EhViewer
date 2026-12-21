@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import com.hippo.ehviewer.spider.SpiderDen
 import com.hippo.unifile.UniFile
+import com.hippo.unifile.openInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive

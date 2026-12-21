@@ -314,7 +314,7 @@ object EhFilter {
 
         val required = ArrayList<String>()
         val excluded = ArrayList<String>()
-        val parts = trimmed.split(Regex("(?=(?:^|\s)[+-])"))
+        val parts = trimmed.split(Regex("""(?=(?:^|\s)[+-])"""))
         for (rawPart in parts) {
             val part = rawPart.trim()
             if (part.isEmpty()) continue
