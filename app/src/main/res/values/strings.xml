@@ -891,4 +891,6 @@
     <string name="settings_read_skip_similar_standard">Standard (recommended)</string>
     <string name="settings_read_skip_similar_aggressive">Aggressive (more outfit diffs)</string>
     <string name="skipped_similar_pages_toast">Skipped %1$d similar page(s)</string>
+    <string name="similar_pages_detected_toast">Found %1$d similar page(s), will auto-skip</string>
+    <string name="similar_pages_none_toast">No similar pages found in this gallery</string>
 </resources>

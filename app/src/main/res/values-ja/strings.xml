@@ -729,4 +729,6 @@
     <string name="settings_read_skip_similar_standard">標準（おすすめ）</string>
     <string name="settings_read_skip_similar_aggressive">強め（服装差分も多めにスキップ）</string>
     <string name="skipped_similar_pages_toast">類似ページを %1$d 枚スキップしました</string>
+    <string name="similar_pages_detected_toast">類似ページを %1$d 枚検出しました（自動スキップ）</string>
+    <string name="similar_pages_none_toast">このギャラリーに類似ページはありません</string>
 </resources>

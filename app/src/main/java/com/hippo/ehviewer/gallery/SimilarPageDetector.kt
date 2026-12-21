@@ -64,6 +64,15 @@ object SimilarPageDetector {
                 pageFiles[idx] = f
             }
         }
+        if (pageFiles.isEmpty()) {
+            for (idx in 0 until pageCount) {
+                currentCoroutineContext().ensureActive()
+                val f = SpiderDen.findImageFile(dir, idx)
+                if (f != null) {
+                    pageFiles[idx] = f
+                }
+            }
+        }
         if (pageFiles.size <= 1) return@withContext emptySet()
 
         val kept = ArrayList<PageFingerprint>(pageFiles.size)

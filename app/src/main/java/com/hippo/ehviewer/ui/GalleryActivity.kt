@@ -725,24 +725,53 @@ class GalleryActivity :
 
     private var mSimilarScanJob: Job? = null
     private var mSkipToast: Toast? = null
+    private var mSkippedPages: Set<Int> = emptySet()
+    private var mLastSimilarScanKey: String? = null
+    private var mManualPageJump = false
 
-    private fun refreshSimilarPageSkip() {
-        mSimilarScanJob?.cancel()
-        mSimilarScanJob = null
+    private fun refreshSimilarPageSkip(fromUserToggle: Boolean = false) {
         if (!Settings.skipSimilarPages) {
+            mSimilarScanJob?.cancel()
+            mSimilarScanJob = null
+            mLastSimilarScanKey = null
+            mSkippedPages = emptySet()
             mGalleryView?.setSkippedPages(emptySet())
             return
         }
         val gid = mGalleryInfo?.gid ?: return
         val pageCount = mSize
         if (mAction != ACTION_EH || pageCount <= 1) {
-            mGalleryView?.setSkippedPages(emptySet())
             return
         }
         val sensitivity = Settings.skipSimilarSensitivity
+        val scanKey = "${gid}_${pageCount}_${sensitivity}"
+        if (!fromUserToggle && scanKey == mLastSimilarScanKey) {
+            return
+        }
+        mLastSimilarScanKey = scanKey
+        mSimilarScanJob?.cancel()
         mSimilarScanJob = lifecycleScope.launch {
             val skipped = SimilarPageDetector.detectForCurrentGallery(gid, pageCount, sensitivity)
+            mSkippedPages = skipped
             mGalleryView?.setSkippedPages(skipped)
+            if (isFinishing) return@launch
+            if (skipped.isNotEmpty()) {
+                mSkipToast?.cancel()
+                mSkipToast = Toast.makeText(
+                    this@GalleryActivity,
+                    getString(R.string.similar_pages_detected_toast, skipped.size),
+                    Toast.LENGTH_SHORT,
+                )
+                mSkipToast?.show()
+            } else if (fromUserToggle) {
+                mSkipToast?.cancel()
+                mSkipToast = Toast.makeText(
+                    this@GalleryActivity,
+                    getString(R.string.similar_pages_none_toast),
+                    Toast.LENGTH_SHORT,
+                )
+                mSkipToast?.show()
+            }
         }
     }
 
@@ -1672,6 +1701,7 @@ class GalleryActivity :
             start.text = getPageRange(alignedProgress)
         }
         if (fromUser && null != mGalleryView) {
+            mManualPageJump = true
             mGalleryView!!.setCurrentPage(alignedProgress)
         }
     }
@@ -2281,7 +2311,7 @@ class GalleryActivity :
             Settings.putSkipSimilarPages(newSkipSimilar)
             Settings.putSkipSimilarSensitivity(newSkipSensitivity)
             if (oldSkipSimilar != newSkipSimilar || oldSkipSensitivity != newSkipSensitivity) {
-                refreshSimilarPageSkip()
+                refreshSimilarPageSkip(fromUserToggle = true)
             }
             updateReaderSidebarData(forceCenter = !mSidebarUserHasScrolled)
             if (oldReadingFullscreen != readingFullscreen || oldReadTheme != readTheme) {
@@ -2350,11 +2380,30 @@ class GalleryActivity :
                     updateSlider()
                     updateProgress()
                     updateReaderSidebarData(forceCenter = false)
+                    refreshSimilarPageSkip()
                 }
 
                 NOTIFY_KEY_CURRENT_INDEX -> {
+                    val prevIndex = mCurrentIndex
                     val indexChanged = mCurrentIndex != mValue
                     mCurrentIndex = mValue
+                    val isManual = mManualPageJump
+                    mManualPageJump = false
+                    if (indexChanged && !isManual && Settings.skipSimilarPages && mSkippedPages.contains(mValue) && mSize > 1) {
+                        val goingNext = mValue >= prevIndex
+                        var target = mValue
+                        var skippedCount = 0
+                        while (target in 0 until mSize && mSkippedPages.contains(target)) {
+                            skippedCount++
+                            target = if (goingNext) target + 1 else target - 1
+                        }
+                        if (skippedCount > 0 && target in 0 until mSize) {
+                            mManualPageJump = true
+                            mGalleryView?.setCurrentPage(target)
+                            onSkippedSimilarPages(skippedCount)
+                            return
+                        }
+                    }
                     updateSlider()
                     updateProgress()
                     if (indexChanged) {

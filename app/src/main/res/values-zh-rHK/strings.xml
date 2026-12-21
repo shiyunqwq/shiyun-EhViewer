@@ -747,4 +747,6 @@
     <string name="settings_read_skip_similar_standard">標準（推薦：無字版 + 輕微差分）</string>
     <string name="settings_read_skip_similar_aggressive">激進（更多穿脫/換衣差分）</string>
     <string name="skipped_similar_pages_toast">已跳過 %1$d 張相似頁</string>
+    <string name="similar_pages_detected_toast">偵測到 %1$d 張相似頁，翻頁將自動跳過</string>
+    <string name="similar_pages_none_toast">目前畫廊未偵測到相似頁</string>
 </resources>

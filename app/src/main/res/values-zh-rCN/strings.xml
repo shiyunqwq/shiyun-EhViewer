@@ -815,4 +815,6 @@
     <string name="settings_read_skip_similar_standard">标准（推荐：无字版 + 轻微差分）</string>
     <string name="settings_read_skip_similar_aggressive">激进（更多穿脱/换衣差分）</string>
     <string name="skipped_similar_pages_toast">已跳过 %1$d 张相似页</string>
+    <string name="similar_pages_detected_toast">检测到 %1$d 张相似页，翻页将自动跳过</string>
+    <string name="similar_pages_none_toast">当前画廊未检测到相似页</string>
 </resources>
