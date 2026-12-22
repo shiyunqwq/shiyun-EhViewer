@@ -38,9 +38,9 @@ include_directories(${liblzma_SOURCE_DIR}/src/liblzma/api)
 # Build GNUTLS libnettle
 FetchContent_Declare(
         nettle
-        URL https://ftp.gnu.org/gnu/nettle/nettle-3.10.2.tar.gz
+        URL https://ftp.gnu.org/gnu/nettle/nettle-3.10.2.tar.gz https://ftpmirror.gnu.org/gnu/nettle/nettle-3.10.2.tar.gz
         URL_MD5 b28bcbf6f045ff007940a9401673600d
-        SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR}/nettle/nettle
+        SOURCE_DIR ${CMAKE_BINARY_DIR}/nettle_root/nettle
 )
 
 FetchContent_MakeAvailable(nettle)
@@ -48,6 +48,7 @@ add_subdirectory(nettle)
 
 # Configure libnettle support for libarchive
 include_directories(nettle)
+include_directories(${CMAKE_BINARY_DIR}/nettle_root)
 include_directories(.)
 set(HAVE_LIBNETTLE 1)
 set(HAVE_NETTLE_AES_H 1)
