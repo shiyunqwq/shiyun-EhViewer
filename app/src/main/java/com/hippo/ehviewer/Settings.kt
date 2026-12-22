@@ -1225,19 +1225,4 @@ object Settings {
     fun putNotificationRequired() {
         putBoolean(KEY_NOTIFICATION_REQUIRED, true)
     }
-
-    const val KEY_SKIP_SIMILAR_PAGES = "skip_similar_pages"
-    const val KEY_SKIP_SIMILAR_SENSITIVITY = "skip_similar_sensitivity"
-
-    val skipSimilarPages: Boolean
-        get() = getBoolean(KEY_SKIP_SIMILAR_PAGES, false)
-    fun putSkipSimilarPages(value: Boolean) {
-        putBoolean(KEY_SKIP_SIMILAR_PAGES, value)
-    }
-
-    val skipSimilarSensitivity: Int
-        get() = getInt(KEY_SKIP_SIMILAR_SENSITIVITY, 1)
-    fun putSkipSimilarSensitivity(value: Int) {
-        putInt(KEY_SKIP_SIMILAR_SENSITIVITY, value)
-    }
 }
