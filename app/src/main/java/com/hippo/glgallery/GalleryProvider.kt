@@ -75,24 +75,6 @@ abstract class GalleryProvider {
             notifyPageSucceed(index, it)
         } ?: onRequest(index)
 
-        triggerPreload(index)
-    }
-
-    /**
-     * Synchronous fast-path for [SimpleAdapter.onBind]: returns the cached [ImageWrapper]
-     * directly on a memory hit so the page view can bind its texture immediately without
-     * flashing the empty background/loading state for a frame.
-     */
-    fun requestSyncIfCached(index: Int): ImageWrapper? {
-        val cached = mImageCache[index]
-        if (cached == null) {
-            onRequest(index)
-        }
-        triggerPreload(index)
-        return cached
-    }
-
-    private fun triggerPreload(index: Int) {
         val preloadRange = if (index >= lastRequestIndex) {
             index + 1..(index + mPreloads).coerceAtMost(size - 1)
         } else {

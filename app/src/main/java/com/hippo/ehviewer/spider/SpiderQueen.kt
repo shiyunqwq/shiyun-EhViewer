@@ -422,9 +422,7 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
             // Update state to none at once
             updatePageState(index, STATE_NONE)
         }
-        if (force) {
-            mWorkerScope.cancelAllWaitingPreloads()
-        }
+        mWorkerScope.cancelAllWaitingPreloads()
         mWorkerScope.launch(index, force)
     }
 

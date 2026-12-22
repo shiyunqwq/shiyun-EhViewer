@@ -1415,57 +1415,13 @@ class PagerLayoutManager extends GalleryView.LayoutManager implements GalleryPag
         mGalleryView.requestFill();
     }
 
-    private static final long REPEAT_WAIT_TIMEOUT_MS = 400L;
-    private long mRepeatWaitStartTime = 0L;
-    private int mRepeatWaitTargetIndex = GalleryPageView.INVALID_INDEX;
-
-    private boolean shouldWaitForTargetPage(boolean goingNext, int targetIndex) {
-        GalleryPageView primary = goingNext ? mNext : mPrevious;
-        if (primary == null || primary.getIndex() != targetIndex) {
-            mRepeatWaitStartTime = 0L;
-            mRepeatWaitTargetIndex = GalleryPageView.INVALID_INDEX;
-            return false;
-        }
-        boolean primaryReady = primary.isLoaded() || primary.isError();
-        boolean secondaryReady = true;
-        if (mDoublePageMode) {
-            GalleryPageView secondary = goingNext ? mNextSecondary : mPreviousSecondary;
-            if (secondary != null) {
-                secondaryReady = secondary.isLoaded() || secondary.isError();
-            }
-        }
-        if (primaryReady && secondaryReady) {
-            mRepeatWaitStartTime = 0L;
-            mRepeatWaitTargetIndex = GalleryPageView.INVALID_INDEX;
-            return false;
-        }
-        long now = android.os.SystemClock.uptimeMillis();
-        if (mRepeatWaitTargetIndex != targetIndex || mRepeatWaitStartTime == 0L) {
-            mRepeatWaitTargetIndex = targetIndex;
-            mRepeatWaitStartTime = now;
-            return true;
-        }
-        if (now - mRepeatWaitStartTime < REPEAT_WAIT_TIMEOUT_MS) {
-            return true;
-        }
-        mRepeatWaitStartTime = 0L;
-        mRepeatWaitTargetIndex = GalleryPageView.INVALID_INDEX;
-        return false;
-    }
-
     @Override
     public void onPageLeft() {
-        onPageLeft(false);
-    }
-
-    @Override
-    public void onPageLeft(boolean waitIfNotLoaded) {
         GalleryView.Adapter adapter = mAdapter;
         if (adapter == null || adapter.size() <= 0 || mCurrent == null) {
             return;
         }
 
-        boolean goingNext = (mMode != MODE_LEFT_TO_RIGHT);
         int index;
         if (mMode == MODE_LEFT_TO_RIGHT) {
             index = mDoublePageMode ? getPairStart(mIndex - 1) : mIndex - 1;
@@ -1474,28 +1430,17 @@ class PagerLayoutManager extends GalleryView.LayoutManager implements GalleryPag
         }
 
         if (index >= 0 && index < mAdapter.size()) {
-            if (waitIfNotLoaded && shouldWaitForTargetPage(goingNext, index)) {
-                return;
-            }
-            mRepeatWaitStartTime = 0L;
-            mRepeatWaitTargetIndex = GalleryPageView.INVALID_INDEX;
             setCurrentIndex(index);
         }
     }
 
     @Override
     public void onPageRight() {
-        onPageRight(false);
-    }
-
-    @Override
-    public void onPageRight(boolean waitIfNotLoaded) {
         GalleryView.Adapter adapter = mAdapter;
         if (adapter == null || adapter.size() <= 0 || mCurrent == null) {
             return;
         }
 
-        boolean goingNext = (mMode == MODE_LEFT_TO_RIGHT);
         int index;
         if (mMode == MODE_LEFT_TO_RIGHT) {
             index = mDoublePageMode ? mIndex + getPairSize(mIndex) : mIndex + 1;
@@ -1504,11 +1449,6 @@ class PagerLayoutManager extends GalleryView.LayoutManager implements GalleryPag
         }
 
         if (index >= 0 && index < mAdapter.size()) {
-            if (waitIfNotLoaded && shouldWaitForTargetPage(goingNext, index)) {
-                return;
-            }
-            mRepeatWaitStartTime = 0L;
-            mRepeatWaitTargetIndex = GalleryPageView.INVALID_INDEX;
             setCurrentIndex(index);
         }
     }

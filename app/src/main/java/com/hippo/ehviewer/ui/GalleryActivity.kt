@@ -747,14 +747,12 @@ class GalleryActivity :
         loadReaderPreviewMetadata()
     }
 
-    private var mLastVolumeTurnTime = 0L
-
-    private fun pageTurn(isPrevious: Boolean, waitIfNotLoaded: Boolean = false) {
+    private fun pageTurn(isPrevious: Boolean) {
         val isRTL = mLayoutMode == GalleryView.LAYOUT_RIGHT_TO_LEFT
         if (isPrevious xor isRTL) {
-            mGalleryView?.pageLeft(waitIfNotLoaded)
+            mGalleryView?.pageLeft()
         } else {
-            mGalleryView?.pageRight(waitIfNotLoaded)
+            mGalleryView?.pageRight()
         }
     }
 
@@ -875,10 +873,7 @@ class GalleryActivity :
                     val isPrevious = Settings.reverseVolumePage.xor(keyCode == KeyEvent.KEYCODE_VOLUME_UP)
                     val shouldTurn = event.repeatCount % (Settings.volumePageInterval + 1) == 0
 
-                    if (shouldTurn) {
-                        mLastVolumeTurnTime = android.os.SystemClock.uptimeMillis()
-                        pageTurn(isPrevious, waitIfNotLoaded = false)
-                    }
+                    if (shouldTurn) pageTurn(isPrevious)
                     true
                 }
             }
