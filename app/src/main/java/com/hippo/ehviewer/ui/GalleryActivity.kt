@@ -599,8 +599,15 @@ class GalleryActivity :
         insetsController = WindowCompat.getInsetsController(window, window.decorView)
         if (Settings.readingFullscreen) {
             insetsController!!.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            insetsController!!.hide(WindowInsetsCompat.Type.systemBars())
+                WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            // Hide only statusBars and keep navigationBar edge-to-edge transparent
+            // so single edge-swipe back works immediately without immersive double-swipe lock.
+            insetsController!!.hide(WindowInsetsCompat.Type.statusBars())
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isNavigationBarContrastEnforced = false
+            }
         } else {
             insetsController!!.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
@@ -1707,7 +1714,7 @@ class GalleryActivity :
         mSeekBarPanelAnimator!!.addUpdateListener(mUpdateSliderListener)
         mSeekBarPanelAnimator!!.addListener(mShowSliderListener)
         mSeekBarPanelAnimator!!.start()
-        if (Settings.readingFullscreen) insetsController?.show(WindowInsetsCompat.Type.systemBars())
+        if (Settings.readingFullscreen) insetsController?.show(WindowInsetsCompat.Type.statusBars())
     }
 
     private fun hideSlider(sliderPanel: View) {
@@ -1722,7 +1729,7 @@ class GalleryActivity :
         mSeekBarPanelAnimator!!.addUpdateListener(mUpdateSliderListener)
         mSeekBarPanelAnimator!!.addListener(mHideSliderListener)
         mSeekBarPanelAnimator!!.start()
-        if (Settings.readingFullscreen) insetsController?.hide(WindowInsetsCompat.Type.systemBars())
+        if (Settings.readingFullscreen) insetsController?.hide(WindowInsetsCompat.Type.statusBars())
     }
 
     /**
@@ -2236,7 +2243,7 @@ class GalleryActivity :
                 .setPositiveButton(android.R.string.ok, helper)
                 .setOnDismissListener {
                     if (Settings.readingFullscreen) {
-                        insetsController?.hide(WindowInsetsCompat.Type.systemBars())
+                        insetsController?.hide(WindowInsetsCompat.Type.statusBars())
                     }
                 }
             builder.create().applyAmoledBlack()

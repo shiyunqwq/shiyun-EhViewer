@@ -341,6 +341,9 @@ class MainActivity :
             }
         }
         if (savedInstanceState == null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                checkAndRequestNotificationPermission()
+            }
             checkDownloadLocation()
             checkKeepAlive()
             if (Settings.meteredNetworkWarning) {
