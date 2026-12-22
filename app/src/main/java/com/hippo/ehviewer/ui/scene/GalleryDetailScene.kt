@@ -105,7 +105,8 @@ import com.hippo.ehviewer.client.parser.TorrentParser
 import com.hippo.ehviewer.client.thumbUrl
 import com.hippo.ehviewer.dao.DownloadInfo
 import com.hippo.ehviewer.dao.Filter
-import com.hippo.ehviewer.download.DownloadManager.DownloadInfoListener
+import com.hippo.ehviewer.download.DownloadManager
+import com.hippo.ehviewer.download.DownloadTagStore.DownloadInfoListener
 import com.hippo.ehviewer.download.GalleryUpgradeHelper
 import com.hippo.ehviewer.spider.SpiderDen
 import com.hippo.ehviewer.spider.SpiderQueen
@@ -2206,6 +2207,9 @@ class GalleryDetailScene :
             application.removeGlobalStuff(this)
             // Put gallery detail to cache
             galleryDetailCache.put(result.gid, result)
+            if (DownloadManager.containDownloadInfo(result.gid)) {
+                DownloadTagStore.putFromDetail(result)
+            }
             // Add history
             // DB Actions
             EhDB.putHistoryInfo(result)

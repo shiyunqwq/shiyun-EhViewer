@@ -78,6 +78,7 @@ import com.hippo.ehviewer.download.DownloadManager.DownloadInfoListener
 import com.hippo.ehviewer.download.DownloadService
 import com.hippo.ehviewer.download.DownloadService.Companion.clear
 import com.hippo.ehviewer.download.DownloadUpdateChecker
+import com.hippo.ehviewer.download.DownloadTagStore
 import com.hippo.ehviewer.download.OlderVersionMatcher
 import com.hippo.ehviewer.download.DuplicateTitleFinder
 import com.hippo.ehviewer.download.GalleryUpgradeHelper
@@ -138,6 +139,9 @@ class DownloadsScene :
     private var mOutdatedGids: Set<Long> = emptySet()
     private var mDuplicateGroups: Map<Long, Int> = emptyMap()
     private var mFilterJob: Job? = null
+    @Volatile
+    private var mIsFastScrolling = false
+    private val mPageProgressDispatcher = Dispatchers.IO.limitedParallelism(2)
     private var mFetchPagesJob: Job? = null
     private var mSortJob: Job? = null
     private val mPageProgressCache = ConcurrentHashMap<Long, Pair<Int, Int>>()
@@ -338,7 +342,7 @@ class DownloadsScene :
     }
 
     private fun matchFilter(info: DownloadInfo): Boolean = when (mType) {
-        TYPE_KEYWORD -> mKeyword?.let { TitleSearchHelper.matchesTitle(info, it) } == true
+        TYPE_KEYWORD -> mKeyword?.let { DownloadTagStore.matchesDownload(info, it) } == true
         TYPE_HAS_UPDATE -> info.gid in mOutdatedGids
         TYPE_DUPLICATE -> info.gid in mDuplicateGroups
         else -> info.state == mType
@@ -781,6 +785,31 @@ class DownloadsScene :
         handlerDrawable.setColor(theme.resolveColor(R.attr.widgetColorThemeAccent))
         mFastScroller!!.setHandlerDrawable(handlerDrawable)
         mFastScroller!!.setOnDragHandlerListener(this)
+        mRecyclerView!!.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                when (newState) {
+                    RecyclerView.SCROLL_STATE_IDLE -> {
+                        if (mIsFastScrolling) {
+                            mIsFastScrolling = false
+                            refreshVisibleItemsAfterScroll()
+                        }
+                    }
+                    RecyclerView.SCROLL_STATE_DRAGGING -> {
+                        // Normal finger drag is slow enough to render unless FastScroller is active
+                    }
+                }
+            }
+
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                val absDy = kotlin.math.abs(dy)
+                if (recyclerView.scrollState == RecyclerView.SCROLL_STATE_SETTLING && absDy > 140) {
+                    mIsFastScrolling = true
+                } else if (mIsFastScrolling && absDy < 35 && recyclerView.scrollState != RecyclerView.SCROLL_STATE_IDLE) {
+                    mIsFastScrolling = false
+                    refreshVisibleItemsAfterScroll()
+                }
+            }
+        })
         mFabLayout!!.setExpanded(expanded = false, animation = false)
         mFabLayout!!.setHidePrimaryFab(true)
         mFabLayout!!.setAutoCancel(false)
@@ -949,13 +978,35 @@ class DownloadsScene :
     }
 
     private fun showFilterTitleDialog() {
+        val activity = requireActivity()
+        val allDownloads = ArrayList<DownloadInfo>(DownloadManager.allDownloadInfoList)
+        val totalCount = allDownloads.size
+        val cachedCount = DownloadTagStore.getCachedCount(allDownloads)
+        val syncing = DownloadTagStore.isSyncing()
+
         val builder = EditTextDialogBuilder(
-            requireActivity(),
-            null,
-            getString(R.string.download_filter_title),
+            activity,
+            mKeyword,
+            getString(R.string.download_filter_title_and_tag),
         )
         builder.setTitle(R.string.search)
         builder.setPositiveButton(android.R.string.ok, null)
+        if (syncing) {
+            val (done, total) = DownloadTagStore.getSyncProgress()
+            builder.setNeutralButton(getString(R.string.download_tag_sync_stop, done, total)) { _, _ ->
+                DownloadTagStore.cancelSync(activity)
+                showTip(R.string.download_tag_sync_cancelled, LENGTH_SHORT)
+            }
+        } else if (cachedCount < totalCount) {
+            builder.setNeutralButton(getString(R.string.download_tag_sync_button, cachedCount, totalCount)) { _, _ ->
+                val started = DownloadTagStore.startBackgroundSync(activity, allDownloads)
+                if (started) {
+                    showTip(R.string.download_tag_sync_started, LENGTH_LONG)
+                } else {
+                    showTip(R.string.download_tag_sync_all_cached, LENGTH_SHORT)
+                }
+            }
+        }
         val dialog = builder.show()
         val button: View? = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
         button?.setOnClickListener {
@@ -1055,12 +1106,41 @@ class DownloadsScene :
         }
     }
 
+    private fun refreshVisibleItemsAfterScroll() {
+        val rv = mRecyclerView ?: return
+        val list = mList ?: return
+        val count = rv.childCount
+        for (i in 0 until count) {
+            val child = rv.getChildAt(i) ?: continue
+            val holder = rv.getChildViewHolder(child) as? DownloadHolder ?: continue
+            val pos = holder.bindingAdapterPosition
+            if (pos in 0 until list.size) {
+                val info = list[pos]
+                info.thumb?.let {
+                    holder.thumb.load(
+                        getThumbKey(info.gid),
+                        encodeMagicRequest(info),
+                        hardware = false,
+                    )
+                }
+                if (info.state != DownloadInfo.STATE_DOWNLOAD) {
+                    bindPageProgress(holder, info)
+                }
+            }
+        }
+    }
+
     override fun onStartDragHandler() {
+        mIsFastScrolling = true
         // Lock right drawer
         setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, GravityCompat.END)
     }
 
     override fun onEndDragHandler() {
+        if (mIsFastScrolling) {
+            mIsFastScrolling = false
+            refreshVisibleItemsAfterScroll()
+        }
         // Restore right drawer
         if (null != mRecyclerView && !mRecyclerView!!.isInCustomChoice) {
             setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED, GravityCompat.END)
@@ -1327,8 +1407,10 @@ class DownloadsScene :
             return
         }
         holder.pages.visibility = View.GONE
+        if (mIsFastScrolling) return
         val appContext = context?.applicationContext ?: return
-        lifecycleScope.launchIO {
+        lifecycleScope.launch(mPageProgressDispatcher) {
+            if (holder.pages.tag != gid || mIsFastScrolling) return@launch
             val spiderInfo = SpiderDen.getGalleryDownloadDir(gid)
                 ?.findFile(SpiderQueen.SPIDER_INFO_FILENAME)
                 ?.let { readFromUniFile(it) }
@@ -1739,12 +1821,14 @@ class DownloadsScene :
                 return
             }
             val info = mList!![holder.bindingAdapterPosition]
-            info.thumb?.let {
-                holder.thumb.load(
-                    getThumbKey(info.gid),
-                    encodeMagicRequest(info),
-                    hardware = false,
-                )
+            if (!mIsFastScrolling) {
+                info.thumb?.let {
+                    holder.thumb.load(
+                        getThumbKey(info.gid),
+                        encodeMagicRequest(info),
+                        hardware = false,
+                    )
+                }
             }
             holder.title.text = EhUtils.getSuitableTitle(info)
             holder.uploader.text = info.uploader

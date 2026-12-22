@@ -47,13 +47,13 @@ import java.util.concurrent.ConcurrentHashMap
 
 object DownloadManager : OnSpiderListener {
     // All download info list
-    private val mAllInfoList: LinkedList<DownloadInfo>
+    private val mAllInfoList: ArrayList<DownloadInfo>
 
     // All download info map
     private val mAllInfoMap: LongSparseArray<DownloadInfo>
 
     // label and info list map, without default label info list
-    private val mMap: MutableMap<String?, LinkedList<DownloadInfo>>
+    private val mMap: MutableMap<String?, ArrayList<DownloadInfo>>
 
     // All download dirname
     private val mAllDownloadDirname = ConcurrentHashMap<Long, String>()
@@ -82,7 +82,7 @@ object DownloadManager : OnSpiderListener {
     private val mLabelList: MutableList<DownloadLabel>
 
     // Store download info with default label
-    private val mDefaultInfoList: LinkedList<DownloadInfo>
+    private val mDefaultInfoList: ArrayList<DownloadInfo>
 
     // Store download info wait to start
     private val mWaitList: LinkedList<DownloadInfo>
@@ -107,18 +107,18 @@ object DownloadManager : OnSpiderListener {
         mLabelList = labels
 
         // Create list for each label
-        val map = HashMap<String?, LinkedList<DownloadInfo>>()
+        val map = HashMap<String?, ArrayList<DownloadInfo>>()
         mMap = map
         for ((_, label1) in labels) {
-            map[label1] = LinkedList()
+            map[label1] = ArrayList()
         }
 
         // Create default for non tag
-        mDefaultInfoList = LinkedList()
+        mDefaultInfoList = ArrayList()
 
         // Get all info
         val allInfoList = EhDB.allDownloadInfo
-        mAllInfoList = LinkedList(allInfoList)
+        mAllInfoList = ArrayList(allInfoList)
 
         // Create all info map
         val allInfoMap = LongSparseArray<DownloadInfo>(allInfoList.size + 10)
@@ -134,7 +134,7 @@ object DownloadManager : OnSpiderListener {
             var list = getInfoListForLabel(label)
             if (list == null) {
                 // Can't find the label in label list
-                list = LinkedList()
+                list = ArrayList()
                 map[label] = list
                 if (!containLabel(label)) {
                     // Add label to DB and list
@@ -202,7 +202,7 @@ object DownloadManager : OnSpiderListener {
         }
     }
 
-    private fun getInfoListForLabel(label: String?): LinkedList<DownloadInfo>? = if (label == null) {
+    private fun getInfoListForLabel(label: String?): ArrayList<DownloadInfo>? = if (label == null) {
         mDefaultInfoList
     } else {
         mMap[label]
@@ -385,8 +385,8 @@ object DownloadManager : OnSpiderListener {
                 mAllInfoList.add(info)
                 mAllInfoList.sortByDateDescending()
             } else {
-                list.addFirst(info)
-                mAllInfoList.addFirst(info)
+                list.add(0, info)
+                mAllInfoList.add(0, info)
             }
             mAllInfoMap.put(galleryInfo.gid, info)
 
@@ -502,12 +502,13 @@ object DownloadManager : OnSpiderListener {
             ) {
                 info.state = DownloadInfo.STATE_NONE
             }
+            DownloadTagStore.putTags(info.gid, info.simpleTags)
 
             // Add to label download list
             var list = getInfoListForLabel(info.label)
             if (null == list) {
                 // Can't find the label in label list
-                list = LinkedList()
+                list = ArrayList()
                 mMap[info.label] = list
                 if (!containLabel(info.label)) {
                     // Add label to DB and list
@@ -541,7 +542,7 @@ object DownloadManager : OnSpiderListener {
         for (label in downloadLabelList) {
             val labelString = label.label
             if (!containLabel(labelString)) {
-                mMap[labelString] = LinkedList()
+                mMap[labelString] = ArrayList()
                 mLabelList.add(EhDB.addDownloadLabel(label))
             }
         }
@@ -565,11 +566,14 @@ object DownloadManager : OnSpiderListener {
             Log.e(TAG, "Can't find download info list with label: $label")
             return
         }
-        list.addFirst(info)
+        list.add(0, info)
 
         // Add to all download list and map
-        mAllInfoList.addFirst(info)
+        mAllInfoList.add(0, info)
         mAllInfoMap.put(galleryInfo.gid, info)
+
+        // Save tags locally for offline download tag search
+        DownloadTagStore.putTags(galleryInfo.gid, galleryInfo.simpleTags)
 
         // Save to
         EhDB.putDownloadInfo(info)
@@ -987,7 +991,7 @@ object DownloadManager : OnSpiderListener {
             return
         }
         mLabelList.add(EhDB.addDownloadLabel(label))
-        mMap[label] = LinkedList()
+        mMap[label] = ArrayList()
         for (l in mDownloadInfoListeners) {
             l!!.onUpdateLabels()
         }

@@ -42,10 +42,10 @@ android {
     }
 
     val signConfig = signingConfigs.create("release") {
-        storeFile = File(projectDir.path + "/keystore/androidkey.jks")
-        storePassword = "000000"
-        keyAlias = "key0"
-        keyPassword = "000000"
+        storeFile = File(projectDir.path + "/keystore/shiyunqwq.jks")
+        storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "shiyunqwq2026"
+        keyAlias = System.getenv("KEY_ALIAS") ?: "shiyunqwq"
+        keyPassword = System.getenv("KEY_PASSWORD") ?: "shiyunqwq2026"
         enableV3Signing = true
         enableV4Signing = true
     }
@@ -63,7 +63,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "org.error.ehviewer"
+        applicationId = "io.shiyunqwq.gallery"
         versionCode = 174002
         versionName = "1.7.40.2"
         buildConfigField("String", "VERSION_CODE", "\"${defaultConfig.versionCode}\"")
