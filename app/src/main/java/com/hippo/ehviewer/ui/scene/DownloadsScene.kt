@@ -802,9 +802,9 @@ class DownloadsScene :
 
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 val absDy = kotlin.math.abs(dy)
-                if (recyclerView.scrollState == RecyclerView.SCROLL_STATE_SETTLING && absDy > 140) {
+                if (recyclerView.scrollState == RecyclerView.SCROLL_STATE_SETTLING && absDy > 450) {
                     mIsFastScrolling = true
-                } else if (mIsFastScrolling && absDy < 35 && recyclerView.scrollState != RecyclerView.SCROLL_STATE_IDLE) {
+                } else if (mIsFastScrolling && absDy < 40 && recyclerView.scrollState != RecyclerView.SCROLL_STATE_IDLE) {
                     mIsFastScrolling = false
                     refreshVisibleItemsAfterScroll()
                 }
@@ -1116,15 +1116,41 @@ class DownloadsScene :
             val pos = holder.bindingAdapterPosition
             if (pos in 0 until list.size) {
                 val info = list[pos]
-                info.thumb?.let {
-                    holder.thumb.load(
-                        getThumbKey(info.gid),
-                        encodeMagicRequest(info),
-                        hardware = false,
-                    )
+                if (holder.thumb.tag != info.gid) {
+                    info.thumb?.let {
+                        holder.thumb.tag = info.gid
+                        holder.thumb.load(
+                            getThumbKey(info.gid),
+                            encodeMagicRequest(info),
+                            crossfade = false,
+                            hardware = false,
+                        )
+                    }
                 }
-                if (info.state != DownloadInfo.STATE_DOWNLOAD) {
+                if (info.state != DownloadInfo.STATE_DOWNLOAD && holder.pages.visibility != View.VISIBLE) {
                     bindPageProgress(holder, info)
+                }
+            }
+        }
+    }
+
+    @SuppressLint("SetTextI18n")
+    private fun updateVisiblePageProgress() {
+        val rv = mRecyclerView ?: return
+        val list = mList ?: return
+        val count = rv.childCount
+        for (i in 0 until count) {
+            val child = rv.getChildAt(i) ?: continue
+            val holder = rv.getChildViewHolder(child) as? DownloadHolder ?: continue
+            val pos = holder.bindingAdapterPosition
+            if (pos in 0 until list.size) {
+                val info = list[pos]
+                if (info.state != DownloadInfo.STATE_DOWNLOAD && holder.pages.tag == info.gid) {
+                    val cached = mPageProgressCache[info.gid]
+                    if (cached != null && cached.second > 0) {
+                        holder.pages.text = "${cached.first}/${cached.second}"
+                        holder.pages.visibility = View.VISIBLE
+                    }
                 }
             }
         }
@@ -1411,10 +1437,14 @@ class DownloadsScene :
         val appContext = context?.applicationContext ?: return
         lifecycleScope.launch(mPageProgressDispatcher) {
             if (holder.pages.tag != gid || mIsFastScrolling) return@launch
-            val spiderInfo = SpiderDen.getGalleryDownloadDir(gid)
-                ?.findFile(SpiderQueen.SPIDER_INFO_FILENAME)
-                ?.let { readFromUniFile(it) }
-                ?: readFromCache(gid)
+            val spiderInfo = if (info.state == DownloadInfo.STATE_NONE) {
+                readFromCache(gid)
+            } else {
+                SpiderDen.getGalleryDownloadDir(gid)
+                    ?.findFile(SpiderQueen.SPIDER_INFO_FILENAME)
+                    ?.let { readFromUniFile(it) }
+                    ?: readFromCache(gid)
+            }
             val pagesPrefs = appContext.getSharedPreferences(PREF_DOWNLOAD_PAGES, Context.MODE_PRIVATE)
             val savedPages = pagesPrefs.getInt(gid.toString(), 0)
             val totalPages = when {
@@ -1463,6 +1493,9 @@ class DownloadsScene :
             kotlinx.coroutines.delay(120L)
             val pagesPrefs = appContext.getSharedPreferences(PREF_DOWNLOAD_PAGES, Context.MODE_PRIVATE)
             while (mPendingPageFetch.isNotEmpty()) {
+                while (mIsFastScrolling) {
+                    kotlinx.coroutines.delay(150L)
+                }
                 val batch = ArrayList<BaseGalleryInfo>(25)
                 val iterator = mPendingPageFetch.entries.iterator()
                 while (iterator.hasNext() && batch.size < 25) {
@@ -1493,7 +1526,7 @@ class DownloadsScene :
                     if (updated) {
                         withUIContext {
                             if (isAdded) {
-                                mAdapter?.notifyDataSetChanged()
+                                updateVisiblePageProgress()
                             }
                         }
                     }
@@ -1821,13 +1854,23 @@ class DownloadsScene :
                 return
             }
             val info = mList!![holder.bindingAdapterPosition]
-            if (!mIsFastScrolling) {
-                info.thumb?.let {
-                    holder.thumb.load(
-                        getThumbKey(info.gid),
-                        encodeMagicRequest(info),
-                        hardware = false,
-                    )
+            if (holder.thumb.tag != info.gid) {
+                holder.thumb.resetClip()
+                holder.thumb.setImageDrawable(null)
+                if (!mIsFastScrolling) {
+                    info.thumb?.let {
+                        holder.thumb.tag = info.gid
+                        holder.thumb.load(
+                            getThumbKey(info.gid),
+                            encodeMagicRequest(info),
+                            crossfade = false,
+                            hardware = false,
+                        )
+                    } ?: run {
+                        holder.thumb.tag = null
+                    }
+                } else {
+                    holder.thumb.tag = null
                 }
             }
             holder.title.text = EhUtils.getSuitableTitle(info)
