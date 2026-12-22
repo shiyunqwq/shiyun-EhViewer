@@ -876,10 +876,8 @@ class GalleryActivity :
                     val shouldTurn = event.repeatCount % (Settings.volumePageInterval + 1) == 0
 
                     if (shouldTurn) {
-                        val now = android.os.SystemClock.uptimeMillis()
-                        val isRapid = event.repeatCount > 0 || (now - mLastVolumeTurnTime) < 350L
-                        mLastVolumeTurnTime = now
-                        pageTurn(isPrevious, waitIfNotLoaded = isRapid)
+                        mLastVolumeTurnTime = android.os.SystemClock.uptimeMillis()
+                        pageTurn(isPrevious, waitIfNotLoaded = false)
                     }
                     true
                 }
