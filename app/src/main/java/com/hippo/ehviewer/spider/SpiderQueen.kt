@@ -411,6 +411,7 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
 
     fun preloadPages(pages: List<Int>, pair: Pair<Int, Int>) {
         mWorkerScope.updateRAList(pages, pair, preload = true)
+        mWorkerScope.preDecodeLocal(pages.take(4))
     }
 
     private fun request(index: Int, force: Boolean) {
@@ -422,7 +423,9 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
             // Update state to none at once
             updatePageState(index, STATE_NONE)
         }
-        mWorkerScope.cancelAllWaitingPreloads()
+        if (force) {
+            mWorkerScope.cancelAllWaitingPreloads()
+        }
         mWorkerScope.launch(index, force)
     }
 
@@ -820,6 +823,17 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
 
         fun cancelDecode(index: Int) {
             decoder.cancel(index)
+        }
+
+        fun preDecodeLocal(pages: List<Int>) {
+            if (pages.isEmpty()) return
+            launch {
+                for (p in pages) {
+                    if (p in 0 until size && p in mSpiderDen) {
+                        decoder.launch(p)
+                    }
+                }
+            }
         }
 
         fun cancelAllWaitingPreloads() {

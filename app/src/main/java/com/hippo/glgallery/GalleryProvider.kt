@@ -74,11 +74,25 @@ abstract class GalleryProvider {
         mImageCache[index]?.let {
             notifyPageSucceed(index, it)
         } ?: onRequest(index)
+        triggerPreload(index)
+    }
 
+    fun requestSyncIfCached(index: Int): ImageWrapper? {
+        val cached = mImageCache[index]
+        triggerPreload(index)
+        if (cached != null) {
+            return cached
+        }
+        onRequest(index)
+        return null
+    }
+
+    private fun triggerPreload(index: Int) {
+        val preloadCount = mPreloads.coerceAtLeast(4)
         val preloadRange = if (index >= lastRequestIndex) {
-            index + 1..(index + mPreloads).coerceAtMost(size - 1)
+            index + 1..(index + preloadCount).coerceAtMost(size - 1)
         } else {
-            index - 1 downTo (index - mPreloads).coerceAtLeast(0)
+            index - 1 downTo (index - preloadCount).coerceAtLeast(0)
         }
         val start = if (preloadRange.step > 0) preloadRange.first else preloadRange.last
         val end = if (preloadRange.step > 0) preloadRange.last else preloadRange.first
@@ -86,7 +100,6 @@ abstract class GalleryProvider {
             preloadRange.filter { mImageCache[it] == null },
             start - 12 to end + 12,
         )
-
         lastRequestIndex = index
     }
 

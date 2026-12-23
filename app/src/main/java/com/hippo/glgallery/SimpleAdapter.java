@@ -37,7 +37,19 @@ public class SimpleAdapter extends GalleryView.Adapter implements GalleryProvide
 
     @Override
     public void onBind(GalleryPageView view, int index) {
-        mProvider.request(index);
+        ImageWrapper cached = mProvider.requestSyncIfCached(index);
+        if (cached != null && cached.obtain()) {
+            ImageTexture imageTexture = new ImageTexture(cached);
+            mUploader.addTexture(imageTexture);
+            view.showImage();
+            view.setImage(imageTexture);
+            view.setPage(index + 1);
+            view.setProgress(GalleryPageView.PROGRESS_GONE);
+            view.setError(null, null);
+            view.setNetworkInfo(null);
+            view.setPageState(GalleryPageView.PAGE_STATE_FINISHED);
+            return;
+        }
         view.showInfo();
         view.setImage(null);
         view.setPage(index + 1);
