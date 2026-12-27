@@ -168,6 +168,7 @@
     <string name="search_sft">タグ</string>
     <string name="search_sf_title">タイトル</string>
     <string name="search_only_has_older_version">更新のある未ダウンロードのみ</string>
+    <string name="search_local_short_term">1文字検索を許可（ローカル絞り込み）</string>
     <string name="search_image">画像検索</string>
     <string name="select_image">画像を選択</string>
     <string name="select_image_first">画像を選択してください</string>

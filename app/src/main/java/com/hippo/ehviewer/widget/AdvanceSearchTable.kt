@@ -49,6 +49,7 @@ class AdvanceSearchTable @JvmOverloads constructor(
     private var mSfTitle: CheckBox
     private var mExcludeDownloaded: CheckBox
     private var mOnlyHasOlderVersion: CheckBox
+    private var mLocalShortTerm: CheckBox
 
     init {
         orientation = VERTICAL
@@ -72,6 +73,8 @@ class AdvanceSearchTable @JvmOverloads constructor(
         val row5 = getChildAt(5) as ViewGroup
         mExcludeDownloaded = row5.getChildAt(0) as CheckBox
         mOnlyHasOlderVersion = row5.getChildAt(1) as CheckBox
+        val row6 = getChildAt(6) as ViewGroup
+        mLocalShortTerm = row6.getChildAt(0) as CheckBox
         mSpt.setOnEditorActionListener { v: TextView, _: Int, _: KeyEvent? ->
             val nextView = v.focusSearch(FOCUS_DOWN)
             nextView?.requestFocus(FOCUS_DOWN)
@@ -90,6 +93,7 @@ class AdvanceSearchTable @JvmOverloads constructor(
             if (mSfTitle.isChecked) advanceSearch = advanceSearch or SF_TITLE
             if (mExcludeDownloaded.isChecked) advanceSearch = advanceSearch or EXCLUDE_DOWNLOADED
             if (mOnlyHasOlderVersion.isChecked) advanceSearch = advanceSearch or ONLY_HAS_OLDER_VERSION
+            if (mLocalShortTerm.isChecked) advanceSearch = advanceSearch or LOCAL_SHORT_TERM
             return advanceSearch
         }
         set(advanceSearch) {
@@ -101,6 +105,7 @@ class AdvanceSearchTable @JvmOverloads constructor(
             mSfTitle.isChecked = NumberUtils.int2boolean(advanceSearch and SF_TITLE)
             mExcludeDownloaded.isChecked = NumberUtils.int2boolean(advanceSearch and EXCLUDE_DOWNLOADED)
             mOnlyHasOlderVersion.isChecked = NumberUtils.int2boolean(advanceSearch and ONLY_HAS_OLDER_VERSION)
+            mLocalShortTerm.isChecked = NumberUtils.int2boolean(advanceSearch and LOCAL_SHORT_TERM)
         }
 
     var minRating: Int
@@ -187,6 +192,7 @@ class AdvanceSearchTable @JvmOverloads constructor(
         const val EXCLUDE_DOWNLOADED = 0x800
         const val SF_TITLE = 0x1000
         const val ONLY_HAS_OLDER_VERSION = 0x2000
+        const val LOCAL_SHORT_TERM = 0x4000
         private const val STATE_KEY_SUPER = "super"
         private const val STATE_KEY_ADVANCE_SEARCH = "advance_search"
         private const val STATE_KEY_MIN_RATING = "min_rating"

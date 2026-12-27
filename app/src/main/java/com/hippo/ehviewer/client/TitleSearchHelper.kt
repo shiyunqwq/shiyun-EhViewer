@@ -56,7 +56,10 @@ object TitleSearchHelper {
         return tokens.all { matchesTitle(info, it) }
     }
 
-    fun parseQuery(rawQuery: String?): ParsedQuery {
+    fun parseQuery(
+        rawQuery: String?,
+        allowShortTermLocalFilter: Boolean = false,
+    ): ParsedQuery {
         val trimmed = rawQuery?.trim().orEmpty()
         if (trimmed.isEmpty()) {
             return ParsedQuery("", emptyList())
@@ -70,12 +73,19 @@ object TitleSearchHelper {
             if (isEhSyntaxToken(token)) {
                 serverTerms.add(token)
             } else if (SIMPLE_WORD_REGEX.matches(token)) {
-                serverTerms.add(token)
+                if (allowShortTermLocalFilter && isTooShortForEhServer(token)) {
+                    val clean = token.trimEnd('*')
+                    if (clean.isNotEmpty()) {
+                        literalTitleTokens.add(clean)
+                    }
+                } else {
+                    serverTerms.add(token)
+                }
             } else {
                 val literal = unquoteIfWrapped(token)
                 if (literal.isNotEmpty()) {
                     literalTitleTokens.add(literal)
-                    appendSafeServerTerms(literal, serverTerms)
+                    appendSafeServerTerms(literal, serverTerms, allowShortTermLocalFilter)
                 }
             }
         }
@@ -86,9 +96,15 @@ object TitleSearchHelper {
         )
     }
 
-    fun buildServerQuery(rawQuery: String?): String = parseQuery(rawQuery).serverQuery
+    fun buildServerQuery(
+        rawQuery: String?,
+        allowShortTermLocalFilter: Boolean = false,
+    ): String = parseQuery(rawQuery, allowShortTermLocalFilter).serverQuery
 
-    fun extractLiteralTitleTokens(rawQuery: String?): List<String> = parseQuery(rawQuery).literalTitleTokens
+    fun extractLiteralTitleTokens(
+        rawQuery: String?,
+        allowShortTermLocalFilter: Boolean = false,
+    ): List<String> = parseQuery(rawQuery, allowShortTermLocalFilter).literalTitleTokens
 
     private fun splitTopLevelTokens(input: String): List<String> {
         val tokens = ArrayList<String>()
@@ -164,13 +180,31 @@ object TitleSearchHelper {
         token
     }
 
-    private fun appendSafeServerTerms(literal: String, serverTerms: MutableList<String>) {
+    private fun appendSafeServerTerms(
+        literal: String,
+        serverTerms: MutableList<String>,
+        allowShortTermLocalFilter: Boolean = false,
+    ) {
         val pieces = literal.split(NON_ALNUM_SPLIT_REGEX)
         for (piece in pieces) {
             if (piece.isEmpty()) continue
-            if (piece.length >= 3 || containsNonAsciiLetterOrDigit(piece)) {
+            if (allowShortTermLocalFilter) {
+                if (!isTooShortForEhServer(piece)) {
+                    serverTerms.add(piece)
+                }
+            } else if (piece.length >= 3 || containsNonAsciiLetterOrDigit(piece)) {
                 serverTerms.add(piece)
             }
+        }
+    }
+
+    private fun isTooShortForEhServer(term: String): Boolean {
+        val core = term.trimEnd('*')
+        if (core.isEmpty()) return true
+        return if (containsNonAsciiLetterOrDigit(core)) {
+            core.length < 2
+        } else {
+            core.length < 3
         }
     }
 

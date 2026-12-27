@@ -56,6 +56,9 @@ data class ListUrlBuilder(
     val isOnlyHasOlderVersion: Boolean
         get() = advanceSearch != -1 && (advanceSearch and AdvanceSearchTable.ONLY_HAS_OLDER_VERSION) != 0
 
+    val isLocalShortTerm: Boolean
+        get() = advanceSearch != -1 && (advanceSearch and AdvanceSearchTable.LOCAL_SHORT_TERM) != 0
+
     fun reset() {
         mode = MODE_NORMAL
         mPrev = null
@@ -289,7 +292,7 @@ data class ListUrlBuilder(
             }
             // Search key
             mKeyword?.run {
-                val serverQuery = TitleSearchHelper.buildServerQuery(this)
+                val serverQuery = TitleSearchHelper.buildServerQuery(this, isLocalShortTerm)
                 if (serverQuery.isNotEmpty()) {
                     ub.addQuery("f_search", encodeUTF8(serverQuery))
                 }
@@ -308,7 +311,7 @@ data class ListUrlBuilder(
             }
             // Advance search
             val serverAdvanceSearch = if (advanceSearch != -1) {
-                advanceSearch and (AdvanceSearchTable.EXCLUDE_DOWNLOADED or AdvanceSearchTable.SF_TITLE or AdvanceSearchTable.ONLY_HAS_OLDER_VERSION).inv()
+                advanceSearch and (AdvanceSearchTable.EXCLUDE_DOWNLOADED or AdvanceSearchTable.SF_TITLE or AdvanceSearchTable.ONLY_HAS_OLDER_VERSION or AdvanceSearchTable.LOCAL_SHORT_TERM).inv()
             } else {
                 -1
             }

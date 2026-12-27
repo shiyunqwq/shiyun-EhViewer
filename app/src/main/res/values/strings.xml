@@ -182,6 +182,7 @@
     <string name="search_sf_title">Title</string>
     <string name="search_exclude_downloaded">Exclude downloaded galleries</string>
     <string name="search_only_has_older_version">Only show updates for downloads</string>
+    <string name="search_local_short_term">Allow single-char search (local filter)</string>
     <string name="search_image">Image Search</string>
     <string name="select_image">Select image</string>
     <string name="select_image_first">Please select image first</string>

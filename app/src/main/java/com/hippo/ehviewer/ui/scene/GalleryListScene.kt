@@ -1508,7 +1508,7 @@ class GalleryListScene :
                 result.galleryInfoList.removeAll { mDownloadManager.containDownloadInfo(it.gid) }
             }
             val hasLiteralTitleFilter = (mUrlBuilder.mode == ListUrlBuilder.MODE_NORMAL || mUrlBuilder.mode == MODE_SUBSCRIPTION) &&
-                TitleSearchHelper.extractLiteralTitleTokens(mUrlBuilder.keyword).isNotEmpty()
+                TitleSearchHelper.extractLiteralTitleTokens(mUrlBuilder.keyword, mUrlBuilder.isLocalShortTerm).isNotEmpty()
             if (mUrlBuilder.isExcludeDownloaded || mUrlBuilder.isOnlyHasOlderVersion || hasLiteralTitleFilter) {
                 if (result.galleryInfoList.isEmpty() && !mIsTopList) {
                     val nextIndex = if (mHelper!!.lastRequestIsNext) result.next else result.prev
@@ -1782,7 +1782,7 @@ class GalleryListScene :
         }
 
         private fun getLiteralTitleTokens(): List<String> = if (mUrlBuilder.mode == ListUrlBuilder.MODE_NORMAL || mUrlBuilder.mode == MODE_SUBSCRIPTION) {
-            TitleSearchHelper.extractLiteralTitleTokens(mUrlBuilder.keyword)
+            TitleSearchHelper.extractLiteralTitleTokens(mUrlBuilder.keyword, mUrlBuilder.isLocalShortTerm)
         } else {
             emptyList()
         }

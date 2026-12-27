@@ -173,6 +173,7 @@
     <string name="search_sf_title">标题</string>
     <string name="search_exclude_downloaded">排除已下载画廊</string>
     <string name="search_only_has_older_version">仅显示有旧版更新</string>
+    <string name="search_local_short_term">允许单字搜索（本地过滤）</string>
     <string name="search_image">图片搜索</string>
     <string name="select_image">选择图片</string>
     <string name="select_image_first">请先选择图片</string>
