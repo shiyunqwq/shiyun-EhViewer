@@ -58,7 +58,7 @@ object TitleSearchHelper {
 
     fun parseQuery(
         rawQuery: String?,
-        allowShortTermLocalFilter: Boolean = false,
+        allowShortTermLocalFilter: Boolean = true,
     ): ParsedQuery {
         val trimmed = rawQuery?.trim().orEmpty()
         if (trimmed.isEmpty()) {
@@ -73,7 +73,7 @@ object TitleSearchHelper {
             if (isEhSyntaxToken(token)) {
                 serverTerms.add(token)
             } else if (SIMPLE_WORD_REGEX.matches(token)) {
-                if (allowShortTermLocalFilter && isTooShortForEhServer(token)) {
+                if (isTooShortForEhServer(token)) {
                     val clean = token.trimEnd('*')
                     if (clean.isNotEmpty()) {
                         literalTitleTokens.add(clean)
@@ -98,12 +98,12 @@ object TitleSearchHelper {
 
     fun buildServerQuery(
         rawQuery: String?,
-        allowShortTermLocalFilter: Boolean = false,
+        allowShortTermLocalFilter: Boolean = true,
     ): String = parseQuery(rawQuery, allowShortTermLocalFilter).serverQuery
 
     fun extractLiteralTitleTokens(
         rawQuery: String?,
-        allowShortTermLocalFilter: Boolean = false,
+        allowShortTermLocalFilter: Boolean = true,
     ): List<String> = parseQuery(rawQuery, allowShortTermLocalFilter).literalTitleTokens
 
     private fun splitTopLevelTokens(input: String): List<String> {
@@ -183,16 +183,12 @@ object TitleSearchHelper {
     private fun appendSafeServerTerms(
         literal: String,
         serverTerms: MutableList<String>,
-        allowShortTermLocalFilter: Boolean = false,
+        allowShortTermLocalFilter: Boolean = true,
     ) {
         val pieces = literal.split(NON_ALNUM_SPLIT_REGEX)
         for (piece in pieces) {
             if (piece.isEmpty()) continue
-            if (allowShortTermLocalFilter) {
-                if (!isTooShortForEhServer(piece)) {
-                    serverTerms.add(piece)
-                }
-            } else if (piece.length >= 3 || containsNonAsciiLetterOrDigit(piece)) {
+            if (!isTooShortForEhServer(piece)) {
                 serverTerms.add(piece)
             }
         }

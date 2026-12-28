@@ -40,6 +40,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.ParcelFileDescriptor.MODE_READ_ONLY
@@ -134,6 +135,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
@@ -270,6 +272,9 @@ class GalleryActivity :
     private lateinit var dialog: AlertDialog
     private var dialogShown = false
     private var mAutoTransferJob: Job? = null
+    private var mVolumeRepeatJob: Job? = null
+    private var mActiveVolumeKeyCode = 0
+    private var mLastVolumeTurnTime = 0L
     private var mTurnPageIntervalVal = Settings.turnPageInterval
     private val isDoublePageMode: Boolean
         get() = if (Settings.doublePageModeLandscape) {
@@ -794,6 +799,7 @@ class GalleryActivity :
 
     override fun onDestroy() {
         super.onDestroy()
+        stopVolumeRepeat()
         mAutoTransferJob?.cancel()
         mGLRootView = null
         mGalleryView = null
@@ -844,7 +850,23 @@ class GalleryActivity :
 
     override fun onPause() {
         super.onPause()
+        stopVolumeRepeat()
         mGLRootView?.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            stopVolumeRepeat()
+        }
+    }
+
+    private fun stopVolumeRepeat(keyCode: Int = 0) {
+        if (keyCode == 0 || mActiveVolumeKeyCode == keyCode) {
+            mVolumeRepeatJob?.cancel()
+            mVolumeRepeatJob = null
+            mActiveVolumeKeyCode = 0
+        }
     }
 
     override fun onResume() {
@@ -870,10 +892,23 @@ class GalleryActivity :
                 if (!Settings.volumePage) {
                     false
                 } else {
-                    val isPrevious = Settings.reverseVolumePage.xor(keyCode == KeyEvent.KEYCODE_VOLUME_UP)
-                    val shouldTurn = event.repeatCount % (Settings.volumePageInterval + 1) == 0
-
-                    if (shouldTurn) pageTurn(isPrevious)
+                    if (event.repeatCount == 0) {
+                        val now = SystemClock.uptimeMillis()
+                        if (now - mLastVolumeTurnTime >= VOLUME_SINGLE_PRESS_DEBOUNCE_MS) {
+                            mLastVolumeTurnTime = now
+                            val isPrevious = Settings.reverseVolumePage.xor(keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+                            pageTurn(isPrevious)
+                            stopVolumeRepeat()
+                            mActiveVolumeKeyCode = keyCode
+                            mVolumeRepeatJob = lifecycleScope.launch {
+                                delay(VOLUME_LONG_PRESS_DELAY_MS)
+                                while (isActive) {
+                                    pageTurn(isPrevious)
+                                    delay(Settings.volumePageInterval.toLong())
+                                }
+                            }
+                        }
+                    }
                     true
                 }
             }
@@ -898,10 +933,11 @@ class GalleryActivity :
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         // Check volume
-        if (Settings.volumePage) {
-            if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
-                keyCode == KeyEvent.KEYCODE_VOLUME_UP
-            ) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_UP
+        ) {
+            stopVolumeRepeat(keyCode)
+            if (Settings.volumePage) {
                 return true
             }
         }
@@ -2069,6 +2105,7 @@ class GalleryActivity :
         private val mTurnPageInterval: SeekBar = view.findViewById(R.id.turn_page_interval)
         private val mVolumePage: SwitchCompat = view.findViewById(R.id.volume_page)
         private val mVolumePageInterval: SeekBar = view.findViewById(R.id.volume_page_interval)
+        private val mVolumePageIntervalValue: TextView = view.findViewById(R.id.volume_page_interval_value)
         private val mReverseVolumePage: SwitchCompat = view.findViewById(R.id.reverse_volume_page)
         private val mReadingFullscreen: SwitchCompat = view.findViewById(R.id.reading_fullscreen)
         private val mCustomScreenLightness: SwitchCompat = view.findViewById(R.id.custom_screen_lightness)
@@ -2108,7 +2145,19 @@ class GalleryActivity :
                 mReverseVolumePage.visibility = if (isChecked) View.VISIBLE else View.GONE
             }
             (mVolumePageInterval.parent as? ViewGroup)?.visibility = if (Settings.volumePage) View.VISIBLE else View.GONE
-            mVolumePageInterval.progress = Settings.volumePageInterval
+            val volumeIntervalSteps = (Settings.MAX_VOLUME_PAGE_INTERVAL_MS - Settings.MIN_VOLUME_PAGE_INTERVAL_MS) / Settings.STEP_VOLUME_PAGE_INTERVAL_MS
+            mVolumePageInterval.max = volumeIntervalSteps
+            val currentVolumeIntervalMs = Settings.volumePageInterval
+            mVolumePageInterval.progress = ((currentVolumeIntervalMs - Settings.MIN_VOLUME_PAGE_INTERVAL_MS) / Settings.STEP_VOLUME_PAGE_INTERVAL_MS).coerceIn(0, volumeIntervalSteps)
+            mVolumePageIntervalValue.text = "${currentVolumeIntervalMs}ms"
+            mVolumePageInterval.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val ms = Settings.MIN_VOLUME_PAGE_INTERVAL_MS + progress * Settings.STEP_VOLUME_PAGE_INTERVAL_MS
+                    mVolumePageIntervalValue.text = "${ms}ms"
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
             mReverseVolumePage.visibility = if (Settings.volumePage) View.VISIBLE else View.GONE
             mReverseVolumePage.isChecked = Settings.reverseVolumePage
             mReadingFullscreen.isChecked = Settings.readingFullscreen
@@ -2141,7 +2190,7 @@ class GalleryActivity :
             val showPageInterval = mShowPageInterval.isChecked
             val turnPageInterval = mTurnPageInterval.progress + 1
             val volumePage = mVolumePage.isChecked
-            val volumePageInterval = mVolumePageInterval.progress
+            val volumePageInterval = Settings.MIN_VOLUME_PAGE_INTERVAL_MS + mVolumePageInterval.progress * Settings.STEP_VOLUME_PAGE_INTERVAL_MS
             val reverseVolumePage = mReverseVolumePage.isChecked
             val readingFullscreen = mReadingFullscreen.isChecked
             val customScreenLightness = mCustomScreenLightness.isChecked
@@ -2366,6 +2415,8 @@ class GalleryActivity :
     }
 
     companion object {
+        private const val VOLUME_SINGLE_PRESS_DEBOUNCE_MS = 80L
+        private const val VOLUME_LONG_PRESS_DELAY_MS = 380L
         private const val SIDEBAR_SCROLL_DEBOUNCE_MS = 80L
         const val ACTION_EH = "eh"
         const val KEY_ACTION = "action"

@@ -164,13 +164,16 @@
         app:iconSpaceReserved="false" />
 
     <SeekBarPreference
-        android:defaultValue="1"
+        android:defaultValue="120"
         android:dependency="volume_page"
         android:key="volume_page_interval"
-        android:max="14"
+        android:max="250"
         android:title="@string/settings_read_volume_page_interval"
         app:iconSpaceReserved="false"
-        app:showSeekBarValue="true" />
+        app:min="50"
+        app:seekBarIncrement="10"
+        app:showSeekBarValue="true"
+        app:updatesContinuously="true" />
 
     <SwitchPreferenceCompat
         android:defaultValue="false"

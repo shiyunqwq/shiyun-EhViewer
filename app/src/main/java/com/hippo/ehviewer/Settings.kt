@@ -120,7 +120,10 @@ object Settings {
     private const val KEY_VOLUME_PAGE = "volume_page"
     private const val DEFAULT_VOLUME_PAGE = false
     private const val KEY_VOLUME_PAGE_INTERVAL = "volume_page_interval"
-    private const val DEFAULT_VOLUME_PAGE_INTERVAL = 1
+    const val MIN_VOLUME_PAGE_INTERVAL_MS = 50
+    const val MAX_VOLUME_PAGE_INTERVAL_MS = 250
+    const val STEP_VOLUME_PAGE_INTERVAL_MS = 10
+    const val DEFAULT_VOLUME_PAGE_INTERVAL_MS = 120
     private const val KEY_REVERSE_VOLUME_PAGE = "reserve_volume_page"
     private const val DEFAULT_REVERSE_VOLUME_PAGE = false
     private const val KEY_READING_FULLSCREEN = "reading_fullscreen"
@@ -735,10 +738,30 @@ object Settings {
         putBoolean(KEY_VOLUME_PAGE, value)
     }
 
+    fun normalizeVolumePageIntervalMs(raw: Int): Int {
+        val ms = if (raw in 0..14) {
+            // Migrate legacy tick-based setting (0..14) to approximate ms (~50ms per tick)
+            ((raw + 1) * 50).coerceIn(MIN_VOLUME_PAGE_INTERVAL_MS, MAX_VOLUME_PAGE_INTERVAL_MS)
+        } else {
+            raw.coerceIn(MIN_VOLUME_PAGE_INTERVAL_MS, MAX_VOLUME_PAGE_INTERVAL_MS)
+        }
+        val steps = (ms - MIN_VOLUME_PAGE_INTERVAL_MS + STEP_VOLUME_PAGE_INTERVAL_MS / 2) / STEP_VOLUME_PAGE_INTERVAL_MS
+        return (MIN_VOLUME_PAGE_INTERVAL_MS + steps * STEP_VOLUME_PAGE_INTERVAL_MS)
+            .coerceIn(MIN_VOLUME_PAGE_INTERVAL_MS, MAX_VOLUME_PAGE_INTERVAL_MS)
+    }
+
+    fun migrateVolumePageIntervalIfNeeded() {
+        val raw = getInt(KEY_VOLUME_PAGE_INTERVAL, DEFAULT_VOLUME_PAGE_INTERVAL_MS)
+        val normalized = normalizeVolumePageIntervalMs(raw)
+        if (raw != normalized) {
+            putInt(KEY_VOLUME_PAGE_INTERVAL, normalized)
+        }
+    }
+
     val volumePageInterval: Int
-        get() = getInt(KEY_VOLUME_PAGE_INTERVAL, DEFAULT_VOLUME_PAGE_INTERVAL)
+        get() = normalizeVolumePageIntervalMs(getInt(KEY_VOLUME_PAGE_INTERVAL, DEFAULT_VOLUME_PAGE_INTERVAL_MS))
     fun putVolumePageInterval(value: Int) {
-        putInt(KEY_VOLUME_PAGE_INTERVAL, value)
+        putInt(KEY_VOLUME_PAGE_INTERVAL, normalizeVolumePageIntervalMs(value))
     }
 
     val reverseVolumePage: Boolean

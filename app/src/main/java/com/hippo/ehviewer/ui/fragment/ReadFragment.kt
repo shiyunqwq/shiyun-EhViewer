@@ -17,11 +17,22 @@ package com.hippo.ehviewer.ui.fragment
 
 import android.os.Bundle
 import androidx.annotation.StringRes
+import androidx.preference.SeekBarPreference
 import com.hippo.ehviewer.R
+import com.hippo.ehviewer.Settings
 
 class ReadFragment : BasePreferenceFragment() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+        Settings.migrateVolumePageIntervalIfNeeded()
         addPreferencesFromResource(R.xml.read_settings)
+        findPreference<SeekBarPreference>("volume_page_interval")?.let { pref ->
+            pref.summary = "${Settings.normalizeVolumePageIntervalMs(pref.value)} ms"
+            pref.setOnPreferenceChangeListener { preference, newValue ->
+                val raw = (newValue as? Int) ?: return@setOnPreferenceChangeListener true
+                preference.summary = "${Settings.normalizeVolumePageIntervalMs(raw)} ms"
+                true
+            }
+        }
     }
 
     @get:StringRes
