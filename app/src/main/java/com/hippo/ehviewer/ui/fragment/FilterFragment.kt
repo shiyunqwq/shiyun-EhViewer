@@ -2,31 +2,23 @@
  * Copyright 2022 Moedog
  *
  * This file is part of EhViewer
- *
- * EhViewer is free software: you can redistribute it and/or
- * modify it under the terms of the GNU General Public License as
- * published by the Free Software Foundation, either version 3 of the
- * License, or (at your option) any later version.
- *
- * EhViewer is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
- * or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License along with EhViewer.
- * If not, see <https://www.gnu.org/licenses/>.
  */
 package com.hippo.ehviewer.ui.fragment
 
 import android.annotation.SuppressLint
 import android.content.DialogInterface
+import android.graphics.Paint
 import android.os.Bundle
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.Spinner
@@ -38,24 +30,42 @@ import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.checkbox.MaterialCheckBox
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
 import com.google.android.material.floatingactionbutton.FloatingActionButton
+import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.hippo.easyrecyclerview.EasyRecyclerView
-import com.hippo.easyrecyclerview.LinearDividerItemDecoration
 import com.hippo.ehviewer.R
 import com.hippo.ehviewer.Settings
 import com.hippo.ehviewer.client.EhFilter
 import com.hippo.ehviewer.dao.Filter
 import com.hippo.view.ViewTransition
-import com.hippo.yorozuya.LayoutUtils
 import com.hippo.yorozuya.ViewUtils
-import rikka.core.res.resolveColor
+import java.util.Locale
 
 class FilterFragment : BaseFragment() {
     private var mViewTransition: ViewTransition? = null
     private var mAdapter: FilterAdapter = FilterAdapter()
-    private var mFilterList: FilterList = FilterList()
+    private var mChipGroup: ChipGroup? = null
+    private var mSearchEditText: TextInputEditText? = null
     private val mMenuProvider: MenuProvider = FilterMenuProvider()
+
+    private var mSelectedMode: Int = MODE_ALL
+    private var mSearchQuery: String = ""
+    private val mCollapsedModes = HashSet<Int>()
+    private val mDisplayItems = ArrayList<DisplayItem>()
+
+    private sealed class DisplayItem {
+        data class Header(
+            val mode: Int,
+            val title: String,
+            val count: Int,
+            val collapsed: Boolean,
+        ) : DisplayItem()
+
+        data class Entry(val filter: Filter) : DisplayItem()
+    }
 
     inner class FilterMenuProvider : MenuProvider {
         override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
@@ -63,8 +73,7 @@ class FilterFragment : BaseFragment() {
         }
 
         override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
-            val itemId = menuItem.itemId
-            if (itemId == R.id.action_tip) {
+            if (menuItem.itemId == R.id.action_tip) {
                 showTipDialog()
                 return true
             }
@@ -83,49 +92,180 @@ class FilterFragment : BaseFragment() {
         val tip = ViewUtils.`$$`(view, R.id.tip) as TextView
         mViewTransition = ViewTransition(recyclerView, tip)
         val fab = view.findViewById<FloatingActionButton>(R.id.fab)
+        mChipGroup = view.findViewById(R.id.category_chip_group)
+        mSearchEditText = view.findViewById(R.id.search_edit_text)
+
         val drawable = ContextCompat.getDrawable(requireActivity(), R.drawable.big_filter)
         drawable!!.setBounds(0, 0, drawable.intrinsicWidth, drawable.intrinsicHeight)
         tip.setCompoundDrawables(null, drawable, null, null)
-        mAdapter.setHasStableIds(true)
+
+        // Default-collapse all filter categories in "All" view so long lists are easy to scan
+        mCollapsedModes.addAll(
+            listOf(
+                EhFilter.MODE_TAG,
+                EhFilter.MODE_TITLE,
+                EhFilter.MODE_UPLOADER,
+                EhFilter.MODE_TAG_NAMESPACE,
+                EhFilter.MODE_COMMENTER,
+                EhFilter.MODE_COMMENT,
+            ),
+        )
+
         recyclerView.adapter = mAdapter
         recyclerView.clipToPadding = false
         recyclerView.clipChildren = false
-        val decoration = LinearDividerItemDecoration(
-            LinearDividerItemDecoration.VERTICAL,
-            requireActivity().theme.resolveColor(R.attr.dividerColor),
-            LayoutUtils.dp2pix(requireActivity(), 1f),
-        )
-        decoration.setShowLastDivider(true)
-        recyclerView.addItemDecoration(decoration)
         recyclerView.layoutManager = LinearLayoutManager(requireContext())
-        recyclerView.setHasFixedSize(true)
         val defaultItemAnimator = recyclerView.itemAnimator as DefaultItemAnimator?
         defaultItemAnimator?.supportsChangeAnimations = false
+
+        mSearchEditText?.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                mSearchQuery = s?.toString()?.trim().orEmpty()
+                rebuildDisplayList(animation = false)
+            }
+        })
+
+        setupCategoryChips()
         fab.setOnClickListener { showAddFilterDialog() }
         return view
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        updateView(false)
+        rebuildDisplayList(animation = false)
         requireActivity().addMenuProvider(mMenuProvider)
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        mViewTransition = null
+        mChipGroup = null
+        mSearchEditText = null
+        requireActivity().removeMenuProvider(mMenuProvider)
+    }
+
+    private fun getCategorySpecs(): List<Pair<Int, String>> = listOf(
+        MODE_ALL to getString(R.string.filter_category_all),
+        EhFilter.MODE_TAG to getString(R.string.filter_tag),
+        EhFilter.MODE_TITLE to getString(R.string.filter_title),
+        EhFilter.MODE_UPLOADER to getString(R.string.filter_uploader),
+        EhFilter.MODE_TAG_NAMESPACE to getString(R.string.filter_tag_namespace),
+        EhFilter.MODE_COMMENTER to getString(R.string.filter_commenter),
+        EhFilter.MODE_COMMENT to getString(R.string.filter_comment),
+    )
+
+    private fun getListForMode(mode: Int): List<Filter> = when (mode) {
+        EhFilter.MODE_TITLE -> EhFilter.titleFilterList
+        EhFilter.MODE_UPLOADER -> EhFilter.uploaderFilterList
+        EhFilter.MODE_TAG -> EhFilter.tagFilterList
+        EhFilter.MODE_TAG_NAMESPACE -> EhFilter.tagNamespaceFilterList
+        EhFilter.MODE_COMMENTER -> EhFilter.commenterFilterList
+        EhFilter.MODE_COMMENT -> EhFilter.commentFilterList
+        else -> emptyList()
+    }
+
+    private fun getTotalCount(): Int =
+        EhFilter.titleFilterList.size +
+            EhFilter.uploaderFilterList.size +
+            EhFilter.tagFilterList.size +
+            EhFilter.tagNamespaceFilterList.size +
+            EhFilter.commenterFilterList.size +
+            EhFilter.commentFilterList.size
+
+    private fun setupCategoryChips() {
+        val group = mChipGroup ?: return
+        group.removeAllViews()
+        val ctx = requireContext()
+        for ((mode, label) in getCategorySpecs()) {
+            val chip = Chip(ctx).apply {
+                id = View.generateViewId()
+                tag = mode
+                isCheckable = true
+                isCheckedIconVisible = false
+                isChecked = (mode == mSelectedMode)
+                text = formatChipLabel(mode, label)
+                setOnClickListener {
+                    mSelectedMode = mode
+                    rebuildDisplayList(animation = false)
+                }
+            }
+            group.addView(chip)
+        }
+    }
+
+    private fun refreshChipCounts() {
+        val group = mChipGroup ?: return
+        val specs = getCategorySpecs().associate { it.first to it.second }
+        for (i in 0 until group.childCount) {
+            val chip = group.getChildAt(i) as? Chip ?: continue
+            val mode = chip.tag as? Int ?: continue
+            val label = specs[mode] ?: continue
+            chip.text = formatChipLabel(mode, label)
+            chip.isChecked = (mode == mSelectedMode)
+        }
+    }
+
+    private fun formatChipLabel(mode: Int, label: String): String {
+        val count = if (mode == MODE_ALL) getTotalCount() else getListForMode(mode).size
+        return if (count > 0) "$label ($count)" else label
+    }
+
+    private fun matchesQuery(filter: Filter, queryLower: String): Boolean {
+        if (queryLower.isEmpty()) return true
+        val raw = filter.text.orEmpty().lowercase(Locale.ROOT)
+        if (raw.contains(queryLower)) return true
+        if (Settings.showTagTranslations) {
+            val translated = EhFilter.applyTranslation(filter).orEmpty().lowercase(Locale.ROOT)
+            if (translated.contains(queryLower)) return true
+        }
+        return false
+    }
+
+    @SuppressLint("NotifyDataSetChanged")
+    private fun rebuildDisplayList(animation: Boolean) {
+        mDisplayItems.clear()
+        val q = mSearchQuery.lowercase(Locale.ROOT)
+        val sections = listOf(
+            EhFilter.MODE_TAG to getString(R.string.filter_tag),
+            EhFilter.MODE_UPLOADER to getString(R.string.filter_uploader),
+            EhFilter.MODE_TAG_NAMESPACE to getString(R.string.filter_tag_namespace),
+            EhFilter.MODE_TITLE to getString(R.string.filter_title),
+            EhFilter.MODE_COMMENTER to getString(R.string.filter_commenter),
+            EhFilter.MODE_COMMENT to getString(R.string.filter_comment),
+        )
+
+        for ((mode, title) in sections) {
+            if (mSelectedMode != MODE_ALL && mSelectedMode != mode) continue
+            val source = getListForMode(mode)
+            val filtered = if (q.isEmpty()) source else source.filter { matchesQuery(it, q) }
+            if (filtered.isEmpty()) continue
+
+            val isSingleCategory = mSelectedMode != MODE_ALL
+            val collapsed = !isSingleCategory && q.isEmpty() && mCollapsedModes.contains(mode)
+            mDisplayItems.add(DisplayItem.Header(mode, title, filtered.size, collapsed))
+            if (!collapsed) {
+                for (item in filtered) {
+                    mDisplayItems.add(DisplayItem.Entry(item))
+                }
+            }
+        }
+
+        refreshChipCounts()
+        mAdapter.notifyDataSetChanged()
+        updateView(animation)
     }
 
     private fun updateView(animation: Boolean) {
         if (null == mViewTransition) {
             return
         }
-        if (0 == mFilterList.size()) {
+        if (mDisplayItems.isEmpty()) {
             mViewTransition!!.showView(1, animation)
         } else {
             mViewTransition!!.showView(0, animation)
         }
-    }
-
-    override fun onDestroyView() {
-        super.onDestroyView()
-        mViewTransition = null
-        requireActivity().removeMenuProvider(mMenuProvider)
     }
 
     private fun showTipDialog() {
@@ -146,7 +286,6 @@ class FilterFragment : BaseFragment() {
         AddFilterDialogHelper(dialog)
     }
 
-    @SuppressLint("NotifyDataSetChanged")
     private fun showDeleteFilterDialog(filter: Filter) {
         val message = getString(R.string.delete_filter, filter.text)
         AlertDialog.Builder(requireActivity())
@@ -155,9 +294,8 @@ class FilterFragment : BaseFragment() {
                 if (DialogInterface.BUTTON_POSITIVE != which) {
                     return@setPositiveButton
                 }
-                mFilterList.delete(filter)
-                mAdapter.notifyDataSetChanged()
-                updateView(true)
+                EhFilter.deleteFilter(filter)
+                rebuildDisplayList(animation = true)
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -168,6 +306,7 @@ class FilterFragment : BaseFragment() {
     private class FilterHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         val checkbox: MaterialCheckBox? = itemView.findViewById(R.id.checkbox)
         val text: TextView? = itemView.findViewById(R.id.text)
+        val headerToggle: TextView? = itemView.findViewById(R.id.header_toggle)
         val delete: ImageView? = itemView.findViewById(R.id.delete)
     }
 
@@ -178,11 +317,29 @@ class FilterFragment : BaseFragment() {
         private var mEditText: EditText = mInputLayout.editText!!
 
         init {
+            if (mSelectedMode in 0..5) {
+                mSpinner.setSelection(mSelectedMode)
+            }
+            updateHelperText(mSpinner.selectedItemPosition)
+            mSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    updateHelperText(position)
+                }
+
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
             val button: View? = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
             button?.setOnClickListener(this)
         }
 
-        @SuppressLint("NotifyDataSetChanged")
+        private fun updateHelperText(mode: Int) {
+            mInputLayout.helperText = if (mode == EhFilter.MODE_TAG) {
+                getString(R.string.filter_tag_conditional_hint)
+            } else {
+                null
+            }
+        }
+
         override fun onClick(v: View) {
             val text = mEditText.text.toString().trim { it <= ' ' }
             if (TextUtils.isEmpty(text)) {
@@ -195,23 +352,22 @@ class FilterFragment : BaseFragment() {
             val filter = Filter()
             filter.mode = mode
             filter.text = text
-            if (!mFilterList.add(filter)) {
+            if (!EhFilter.addFilter(filter)) {
                 mInputLayout.error = getString(R.string.label_text_exist)
                 return
             } else {
                 mInputLayout.error = null
             }
-            mAdapter.notifyDataSetChanged()
-            updateView(true)
+            mCollapsedModes.remove(mode)
+            rebuildDisplayList(animation = true)
             mDialog.dismiss()
         }
     }
 
     private inner class FilterAdapter : RecyclerView.Adapter<FilterHolder>() {
-        override fun getItemViewType(position: Int): Int = if (mFilterList[position].mode == MODE_HEADER) {
-            TYPE_HEADER
-        } else {
-            TYPE_ITEM
+        override fun getItemViewType(position: Int): Int = when (mDisplayItems[position]) {
+            is DisplayItem.Header -> TYPE_HEADER
+            is DisplayItem.Entry -> TYPE_ITEM
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): FilterHolder {
@@ -224,196 +380,60 @@ class FilterFragment : BaseFragment() {
         }
 
         override fun onBindViewHolder(holder: FilterHolder, position: Int) {
-            val filter = mFilterList[position]
-            if (MODE_HEADER == filter.mode) {
-                holder.text?.text = filter.text
-            } else {
-                holder.checkbox?.text = if (Settings.showTagTranslations) EhFilter.applyTranslation(filter) else filter.text
-                holder.checkbox?.isChecked = filter.enable!!
-                holder.itemView.setOnClickListener {
-                    mFilterList.trigger(filter)
-
-                    // for updating delete line on filter text
-                    mAdapter.notifyItemChanged(position)
+            when (val item = mDisplayItems[position]) {
+                is DisplayItem.Header -> {
+                    holder.text?.text = "${item.title} (${item.count})"
+                    val canCollapse = mSelectedMode == MODE_ALL && mSearchQuery.isEmpty()
+                    if (canCollapse) {
+                        holder.headerToggle?.visibility = View.VISIBLE
+                        holder.headerToggle?.text = if (item.collapsed) {
+                            getString(R.string.filter_expand) + " ▸"
+                        } else {
+                            getString(R.string.filter_collapse) + " ▾"
+                        }
+                        holder.itemView.setOnClickListener {
+                            if (mCollapsedModes.contains(item.mode)) {
+                                mCollapsedModes.remove(item.mode)
+                            } else {
+                                mCollapsedModes.add(item.mode)
+                            }
+                            rebuildDisplayList(animation = false)
+                        }
+                    } else {
+                        holder.headerToggle?.visibility = View.GONE
+                        holder.itemView.setOnClickListener(null)
+                    }
                 }
-                holder.delete?.setOnClickListener { showDeleteFilterDialog(filter) }
+
+                is DisplayItem.Entry -> {
+                    val filter = item.filter
+                    val enabled = filter.enable == true
+                    holder.checkbox?.text = if (Settings.showTagTranslations) {
+                        EhFilter.applyTranslation(filter)
+                    } else {
+                        filter.text
+                    }
+                    holder.checkbox?.isChecked = enabled
+                    holder.checkbox?.alpha = if (enabled) 1.0f else 0.45f
+                    holder.checkbox?.paintFlags = if (enabled) {
+                        (holder.checkbox?.paintFlags ?: 0) and Paint.STRIKE_THRU_TEXT_FLAG.inv()
+                    } else {
+                        (holder.checkbox?.paintFlags ?: 0) or Paint.STRIKE_THRU_TEXT_FLAG
+                    }
+                    holder.itemView.setOnClickListener {
+                        EhFilter.triggerFilter(filter)
+                        notifyItemChanged(holder.bindingAdapterPosition)
+                    }
+                    holder.delete?.setOnClickListener { showDeleteFilterDialog(filter) }
+                }
             }
         }
 
-        override fun getItemCount(): Int = mFilterList.size()
-
-        override fun getItemId(position: Int): Long = run {
-            val filter = mFilterList[position]
-            if (filter.id != null) {
-                (filter.text.hashCode() shr filter.mode) + filter.id!!
-            } else {
-                (filter.text.hashCode() shr filter.mode).toLong()
-            }
-        }
-    }
-
-    private inner class FilterList {
-        private val mEhFilter: EhFilter = EhFilter
-        private val mTitleFilterList: List<Filter> = mEhFilter.titleFilterList
-        private val mUploaderFilterList: List<Filter> = mEhFilter.uploaderFilterList
-        private val mTagFilterList: List<Filter> = mEhFilter.tagFilterList
-        private val mTagNamespaceFilterList: List<Filter> = mEhFilter.tagNamespaceFilterList
-        private val mCommenterFilterList: List<Filter> = mEhFilter.commenterFilterList
-        private val mCommentFilterList: List<Filter> = mEhFilter.commentFilterList
-        private var mTitleHeader: Filter? = null
-        private var mUploaderHeader: Filter? = null
-        private var mTagHeader: Filter? = null
-        private var mTagNamespaceHeader: Filter? = null
-        private var mCommenterHeader: Filter? = null
-        private var mCommentHeader: Filter? = null
-        fun size(): Int {
-            var count = 0
-            var size = mTitleFilterList.size
-            count += if (0 == size) 0 else size + 1
-            size = mUploaderFilterList.size
-            count += if (0 == size) 0 else size + 1
-            size = mTagFilterList.size
-            count += if (0 == size) 0 else size + 1
-            size = mTagNamespaceFilterList.size
-            count += if (0 == size) 0 else size + 1
-            size = mCommenterFilterList.size
-            count += if (0 == size) 0 else size + 1
-            size = mCommentFilterList.size
-            count += if (0 == size) 0 else size + 1
-            return count
-        }
-
-        private val titleHeader: Filter
-            get() {
-                if (null == mTitleHeader) {
-                    mTitleHeader = Filter()
-                    mTitleHeader!!.mode = MODE_HEADER
-                    mTitleHeader!!.text = getString(R.string.filter_title)
-                }
-                return mTitleHeader!!
-            }
-        private val uploaderHeader: Filter
-            get() {
-                if (null == mUploaderHeader) {
-                    mUploaderHeader = Filter()
-                    mUploaderHeader!!.mode = MODE_HEADER
-                    mUploaderHeader!!.text = getString(R.string.filter_uploader)
-                }
-                return mUploaderHeader!!
-            }
-        private val tagHeader: Filter
-            get() {
-                if (null == mTagHeader) {
-                    mTagHeader = Filter()
-                    mTagHeader!!.mode = MODE_HEADER
-                    mTagHeader!!.text = getString(R.string.filter_tag)
-                }
-                return mTagHeader!!
-            }
-        private val tagNamespaceHeader: Filter
-            get() {
-                if (null == mTagNamespaceHeader) {
-                    mTagNamespaceHeader = Filter()
-                    mTagNamespaceHeader!!.mode = MODE_HEADER
-                    mTagNamespaceHeader!!.text = getString(R.string.filter_tag_namespace)
-                }
-                return mTagNamespaceHeader!!
-            }
-        private val commenterHeader: Filter
-            get() {
-                if (null == mCommenterHeader) {
-                    mCommenterHeader = Filter()
-                    mCommenterHeader!!.mode = MODE_HEADER
-                    mCommenterHeader!!.text = getString(R.string.filter_commenter)
-                }
-                return mCommenterHeader!!
-            }
-        private val commentHeader: Filter
-            get() {
-                if (null == mCommentHeader) {
-                    mCommentHeader = Filter()
-                    mCommentHeader!!.mode = MODE_HEADER
-                    mCommentHeader!!.text = getString(R.string.filter_comment)
-                }
-                return mCommentHeader!!
-            }
-
-        operator fun get(index: Int): Filter {
-            var index1 = index
-            var size = mTitleFilterList.size
-            if (0 != size) {
-                index1 -= if (index1 == 0) {
-                    return titleHeader
-                } else if (index1 <= size) {
-                    return mTitleFilterList[index1 - 1]
-                } else {
-                    size + 1
-                }
-            }
-            size = mUploaderFilterList.size
-            if (0 != size) {
-                index1 -= if (index1 == 0) {
-                    return uploaderHeader
-                } else if (index1 <= size) {
-                    return mUploaderFilterList[index1 - 1]
-                } else {
-                    size + 1
-                }
-            }
-            size = mTagFilterList.size
-            if (0 != size) {
-                index1 -= if (index1 == 0) {
-                    return tagHeader
-                } else if (index1 <= size) {
-                    return mTagFilterList[index1 - 1]
-                } else {
-                    size + 1
-                }
-            }
-            size = mTagNamespaceFilterList.size
-            if (0 != size) {
-                index1 -= if (index1 == 0) {
-                    return tagNamespaceHeader
-                } else if (index1 <= size) {
-                    return mTagNamespaceFilterList[index1 - 1]
-                } else {
-                    size + 1
-                }
-            }
-            size = mCommenterFilterList.size
-            if (0 != size) {
-                index1 -= if (index1 == 0) {
-                    return commenterHeader
-                } else if (index1 <= size) {
-                    return mCommenterFilterList[index1 - 1]
-                } else {
-                    size + 1
-                }
-            }
-            size = mCommentFilterList.size
-            if (0 != size) {
-                if (index1 == 0) {
-                    return commentHeader
-                } else if (index1 <= size) {
-                    return mCommentFilterList[index1 - 1]
-                }
-            }
-            throw IndexOutOfBoundsException()
-        }
-
-        fun add(filter: Filter): Boolean = mEhFilter.addFilter(filter)
-
-        fun delete(filter: Filter) {
-            mEhFilter.deleteFilter(filter)
-        }
-
-        fun trigger(filter: Filter) {
-            mEhFilter.triggerFilter(filter)
-        }
+        override fun getItemCount(): Int = mDisplayItems.size
     }
 
     companion object {
-        private const val MODE_HEADER = -1
+        private const val MODE_ALL = -1
         private const val TYPE_ITEM = 0
         private const val TYPE_HEADER = 1
     }

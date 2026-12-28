@@ -33,7 +33,7 @@ object EhFilter {
     const val MODE_TITLE = 0
     const val MODE_UPLOADER = 1
     const val MODE_TAG = 2
-    private const val MODE_TAG_NAMESPACE = 3
+    const val MODE_TAG_NAMESPACE = 3
     const val MODE_COMMENTER = 4
     private const val MODE_COMMENT = 5
     private val TAG = EhFilter::class.java.simpleName
@@ -198,6 +198,10 @@ object EhFilter {
     fun needTags(): Boolean = mTagFilterList.isNotEmpty() || mTagNamespaceFilterList.isNotEmpty()
 
     @Synchronized
+    fun needFullTags(): Boolean =
+        mTagFilterList.any { it.enable == true } || mTagNamespaceFilterList.any { it.enable == true }
+
+    @Synchronized
     fun filterTitle(info: GalleryInfo?): Boolean {
         if (null == info) {
             return false
@@ -248,29 +252,47 @@ object EhFilter {
         return true
     }
 
+    private fun normalizeRuleInput(raw: String): String = raw
+        .replace('　', ' ')
+        .replace('－', '-')
+        .replace('—', '-')
+        .replace('＋', '+')
+        .replace('：', ':')
+        .trim()
+        .lowercase(Locale.ROOT)
+
+    private fun cleanTagToken(raw: String): String = normalizeRuleInput(raw)
+        .trim('"', ''')
+        .removeSuffix("$")
+        .trim()
+
     private fun matchTag(tag: String?, filter: String?): Boolean {
         if (null == tag || null == filter) {
             return false
         }
+        val cleanTag = tag.trim().lowercase(Locale.ROOT)
+        val cleanFilter = cleanTagToken(filter)
+        if (cleanTag.isEmpty() || cleanFilter.isEmpty()) return false
+
         val tagNamespace: String?
         val tagName: String
         val filterNamespace: String?
         val filterName: String
-        var index = tag.indexOf(':')
+        var index = cleanTag.indexOf(':')
         if (index < 0) {
             tagNamespace = null
-            tagName = tag
+            tagName = cleanTag
         } else {
-            tagNamespace = tag.substring(0, index)
-            tagName = tag.substring(index + 1)
+            tagNamespace = cleanTag.substring(0, index).trim()
+            tagName = cleanTag.substring(index + 1).trim()
         }
-        index = filter.indexOf(':')
+        index = cleanFilter.indexOf(':')
         if (index < 0) {
             filterNamespace = null
-            filterName = filter
+            filterName = cleanFilter
         } else {
-            filterNamespace = filter.substring(0, index)
-            filterName = filter.substring(index + 1)
+            filterNamespace = cleanFilter.substring(0, index).trim()
+            filterName = cleanFilter.substring(index + 1).trim()
         }
         return if (null != tagNamespace &&
             null != filterNamespace &&
@@ -305,7 +327,7 @@ object EhFilter {
      */
     private fun parseConditionalTagRule(ruleText: String?): Pair<List<String>, List<String>>? {
         if (ruleText.isNullOrBlank()) return null
-        val trimmed = ruleText.trim()
+        val trimmed = normalizeRuleInput(ruleText)
         val hasOperator = trimmed.startsWith("-") ||
             trimmed.startsWith("+") ||
             trimmed.contains(" -") ||
@@ -320,15 +342,15 @@ object EhFilter {
             if (part.isEmpty()) continue
             when {
                 part.startsWith("-") -> {
-                    val t = part.substring(1).trim().trim('"')
+                    val t = cleanTagToken(part.substring(1))
                     if (t.isNotEmpty()) excluded.add(t)
                 }
                 part.startsWith("+") -> {
-                    val t = part.substring(1).trim().trim('"')
+                    val t = cleanTagToken(part.substring(1))
                     if (t.isNotEmpty()) required.add(t)
                 }
                 else -> {
-                    val t = part.trim('"')
+                    val t = cleanTagToken(part)
                     if (t.isNotEmpty()) required.add(t)
                 }
             }

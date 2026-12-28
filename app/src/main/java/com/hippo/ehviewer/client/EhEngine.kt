@@ -207,7 +207,7 @@ object EhEngine {
             }
         }
         val needBothTitles = (filter && !disableTitleFilter && sEhFilter.needTitles()) || literalTitleTokens.isNotEmpty()
-        val needApi = (filter && sEhFilter.needTags() && !hasTags) ||
+        val needApi = (filter && (sEhFilter.needFullTags() || (sEhFilter.needTags() && !hasTags))) ||
             (needBothTitles && hasMissingTitleJpn) ||
             (Settings.showGalleryPages && !hasPages) ||
             hasRated
