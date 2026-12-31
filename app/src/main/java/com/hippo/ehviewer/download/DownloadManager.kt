@@ -403,7 +403,7 @@ object DownloadManager : OnSpiderListener {
                 }
             } else {
                 for (l in mDownloadInfoListeners) {
-                    l!!.onAdd(info, list, list.size - 1)
+                    l!!.onAdd(info, list, 0)
                 }
             }
             // Make sure download is running

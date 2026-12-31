@@ -224,7 +224,7 @@ class DownloadsScene :
                 }
             }
         } else {
-            mList = list
+            mList = ArrayList(list)
         }
 
         if (mSort == SORT_TITLE_SIMILARITY) {
@@ -253,23 +253,7 @@ class DownloadsScene :
         if (mSort == 10) {
             mList = ArrayList(mList!!.shuffled())
         } else {
-            mList!!.sortWith { o1, o2 ->
-                val title1 = EhUtils.getSuitableTitle(o1)
-                val title2 = EhUtils.getSuitableTitle(o2)
-                when (mSort) {
-                    0 -> o2.time.compareTo(o1.time)
-                    1 -> o1.time.compareTo(o2.time)
-                    2 -> title1.compareTo(title2, true)
-                    3 -> title2.compareTo(title1, true)
-                    4 -> getAuthor(title1).compareTo(getAuthor(title2), true)
-                    5 -> getAuthor(title2).compareTo(getAuthor(title1), true)
-                    6 -> getName(title1).compareTo(getName(title2), true)
-                    7 -> getName(title2).compareTo(getName(title1), true)
-                    8 -> o1.category.compareTo(o2.category)
-                    9 -> o2.category.compareTo(o1.category)
-                    else -> 0
-                }
-            }
+            mList!!.sortWith { o1, o2 -> compareDownloadInfo(o1, o2) }
         }
 
         if (mType == TYPE_DUPLICATE) {
@@ -1290,11 +1274,77 @@ class DownloadsScene :
         }
     }
 
+    private fun compareDownloadInfo(o1: DownloadInfo, o2: DownloadInfo): Int {
+        val title1 = EhUtils.getSuitableTitle(o1)
+        val title2 = EhUtils.getSuitableTitle(o2)
+        return when (mSort) {
+            0 -> o2.time.compareTo(o1.time)
+            1 -> o1.time.compareTo(o2.time)
+            2 -> title1.compareTo(title2, true)
+            3 -> title2.compareTo(title1, true)
+            4 -> getAuthor(title1).compareTo(getAuthor(title2), true)
+            5 -> getAuthor(title2).compareTo(getAuthor(title1), true)
+            6 -> getName(title1).compareTo(getName(title2), true)
+            7 -> getName(title2).compareTo(getName(title1), true)
+            8 -> o1.category.compareTo(o2.category)
+            9 -> o2.category.compareTo(o1.category)
+            else -> 0
+        }
+    }
+
+    private fun matchesCurrentLabel(info: DownloadInfo): Boolean = when (mLabel) {
+        null -> true
+        getString(R.string.default_download_label_name) -> info.label == null
+        else -> mLabel == info.label
+    }
+
+    private fun findInsertIndex(targetList: List<DownloadInfo>, info: DownloadInfo): Int {
+        if (targetList.isEmpty()) return 0
+        return when (mSort) {
+            0 -> {
+                if (info.time >= targetList[0].time) {
+                    0
+                } else {
+                    val idx = targetList.indexOfFirst { info.time >= it.time }
+                    if (idx >= 0) idx else targetList.size
+                }
+            }
+            1 -> {
+                if (info.time >= targetList.last().time) {
+                    targetList.size
+                } else {
+                    val idx = targetList.indexOfFirst { info.time < it.time }
+                    if (idx >= 0) idx else targetList.size
+                }
+            }
+            10 -> targetList.size
+            else -> {
+                val idx = targetList.indexOfFirst { compareDownloadInfo(info, it) < 0 }
+                if (idx >= 0) idx else targetList.size
+            }
+        }
+    }
+
     override fun onAdd(info: DownloadInfo, list: List<DownloadInfo>, position: Int) {
-        if (mList !== list) {
+        val currentList = mList ?: return
+        if (!matchesCurrentLabel(info)) {
             return
         }
-        mAdapter?.notifyItemInserted(position)
+        if (mType != -1 && !matchFilter(info)) {
+            return
+        }
+        if (mSort == SORT_TITLE_SIMILARITY || mType == TYPE_DUPLICATE) {
+            updateForLabel()
+            updateView()
+            return
+        }
+        if (currentList.contains(info)) {
+            return
+        }
+        val insertPos = findInsertIndex(currentList, info)
+        currentList.add(insertPos, info)
+        mAdapter?.notifyItemInserted(insertPos)
+        updateTitle()
         updateView()
     }
 
@@ -1342,10 +1392,14 @@ class DownloadsScene :
     }
 
     override fun onRemove(info: DownloadInfo, list: List<DownloadInfo>, position: Int) {
-        if (mList !== list) {
+        val currentList = mList ?: return
+        val index = currentList.indexOf(info)
+        if (index < 0) {
             return
         }
-        mAdapter?.notifyItemRemoved(position)
+        currentList.removeAt(index)
+        mAdapter?.notifyItemRemoved(index)
+        updateTitle()
         updateView()
     }
 
@@ -2101,6 +2155,12 @@ class DownloadsScene :
 
                 else -> {
                     DownloadManager.moveDownload(mLabel, fromPosition, toPosition)
+                }
+            }
+            mList?.let {
+                if (fromPosition in it.indices && toPosition in it.indices) {
+                    val moved = it.removeAt(fromPosition)
+                    it.add(toPosition, moved)
                 }
             }
             mAdapter?.notifyItemMoved(fromPosition, toPosition)
