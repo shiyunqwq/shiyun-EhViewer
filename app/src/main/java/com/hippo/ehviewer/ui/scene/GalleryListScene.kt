@@ -126,6 +126,7 @@ import com.hippo.yorozuya.MathUtils
 import com.hippo.yorozuya.SimpleAnimatorListener
 import com.hippo.yorozuya.ViewUtils
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -242,6 +243,7 @@ class GalleryListScene :
     private var mDrawerViewTransition: ViewTransition? = null
     private var mItemTouchHelper: ItemTouchHelper? = null
     private var mRandomGalleryJob: Job? = null
+    private var mAutoSkipJob: Job? = null
 
     @State
     private var mState = STATE_NORMAL
@@ -511,6 +513,8 @@ class GalleryListScene :
         super.onDestroyView()
         mRandomGalleryJob?.cancel()
         mRandomGalleryJob = null
+        mAutoSkipJob?.cancel()
+        mAutoSkipJob = null
         if (null != mSearchBarMover) {
             mSearchBarMover!!.cancelAnimation()
             mSearchBarMover = null
@@ -1779,6 +1783,8 @@ class GalleryListScene :
 
         fun resetExcludeDownloadedSkipCount() {
             mExcludeDownloadedSkipCount = 0
+            mAutoSkipJob?.cancel()
+            mAutoSkipJob = null
         }
 
         private fun getLiteralTitleTokens(): List<String> = if (mUrlBuilder.mode == ListUrlBuilder.MODE_NORMAL || mUrlBuilder.mode == MODE_SUBSCRIPTION) {
@@ -1790,16 +1796,23 @@ class GalleryListScene :
         fun fetchPageForExcludeDownloadedSkip(taskId: Int, index: String, isNext: Boolean) {
             mExcludeDownloadedSkipCount++
             lastRequestIsNext = isNext
-            mUrlBuilder.setIndex(index, isNext)
-            mUrlBuilder.setJumpTo(null)
-            val url = mUrlBuilder.build()
-            val request = EhRequest()
-            request.setMethod(EhClient.METHOD_GET_GALLERY_LIST)
-            request.setCallback(
-                GetGalleryListListener(context, taskId),
-            )
-            request.setArgs(url, getLiteralTitleTokens(), mUrlBuilder.isDisableTitleFilter)
-            request.enqueue(this@GalleryListScene)
+            mAutoSkipJob?.cancel()
+            mAutoSkipJob = lifecycleScope.launch {
+                kotlinx.coroutines.delay(AUTO_SKIP_THROTTLE_MS)
+                if (!isAdded || mHelper?.isCurrentTask(taskId) != true) {
+                    return@launch
+                }
+                mUrlBuilder.setIndex(index, isNext)
+                mUrlBuilder.setJumpTo(null)
+                val url = mUrlBuilder.build()
+                val request = EhRequest()
+                request.setMethod(EhClient.METHOD_GET_GALLERY_LIST)
+                request.setCallback(
+                    GetGalleryListListener(context, taskId),
+                )
+                request.setArgs(url, getLiteralTitleTokens(), mUrlBuilder.isDisableTitleFilter)
+                request.enqueue(this@GalleryListScene)
+            }
         }
 
         override fun getPageData(
@@ -1814,7 +1827,7 @@ class GalleryListScene :
                 return
             }
             lastRequestIsNext = isNext
-            mExcludeDownloadedSkipCount = 0
+            resetExcludeDownloadedSkipCount()
             if (mIsTopList) {
                 mUrlBuilder.setJumpTo(page.toString())
             } else {
@@ -1911,6 +1924,7 @@ class GalleryListScene :
         private const val RANDOM_GALLERY_MAX_TRY = 20
         private const val RANDOM_GALLERY_MIN_GID_UPPER_BOUND = 1_000_000L
         private const val MAX_EXCLUDE_DOWNLOADED_SKIP = 10
+        private const val AUTO_SKIP_THROTTLE_MS = 1000L
 
         private fun getSuitableTitleForUrlBuilder(
             resources: Resources,

@@ -1544,7 +1544,7 @@ class DownloadsScene :
         if (mFetchPagesJob?.isActive == true) return
         mFetchPagesJob = lifecycleScope.launchIO {
             // Brief coalesce so visible items are fetched together in one gdata batch (up to 25)
-            kotlinx.coroutines.delay(120L)
+            kotlinx.coroutines.delay(250L)
             val pagesPrefs = appContext.getSharedPreferences(PREF_DOWNLOAD_PAGES, Context.MODE_PRIVATE)
             while (mPendingPageFetch.isNotEmpty()) {
                 while (mIsFastScrolling) {
@@ -1566,24 +1566,30 @@ class DownloadsScene :
                 val fetched = runSuspendCatching {
                     EhEngine.fillGalleryListByApi(batch, EhUrl.referer)
                 }.isSuccess
-                if (fetched) {
-                    val editor = pagesPrefs.edit()
-                    var updated = false
-                    for (gi in batch) {
-                        if (gi.pages > 0) {
-                            editor.putInt(gi.gid.toString(), gi.pages)
-                            mPageProgressCache[gi.gid] = 0 to gi.pages
-                            updated = true
+                if (!fetched) {
+                    // Stop immediately on error or rate-limit to avoid hammering E-Hentai API
+                    mPendingPageFetch.clear()
+                    break
+                }
+                val editor = pagesPrefs.edit()
+                var updated = false
+                for (gi in batch) {
+                    if (gi.pages > 0) {
+                        editor.putInt(gi.gid.toString(), gi.pages)
+                        mPageProgressCache[gi.gid] = 0 to gi.pages
+                        updated = true
+                    }
+                }
+                editor.apply()
+                if (updated) {
+                    withUIContext {
+                        if (isAdded) {
+                            updateVisiblePageProgress()
                         }
                     }
-                    editor.apply()
-                    if (updated) {
-                        withUIContext {
-                            if (isAdded) {
-                                updateVisiblePageProgress()
-                            }
-                        }
-                    }
+                }
+                if (mPendingPageFetch.isNotEmpty()) {
+                    kotlinx.coroutines.delay(PAGE_FETCH_BATCH_INTERVAL_MS)
                 }
             }
         }
@@ -2178,6 +2184,7 @@ class DownloadsScene :
         private val PATTERN_NAME = Regex("^(?:\\([^\\[\\]()]+\\))?\\s*(?:\\[[^\\[\\]]+])?\\s*(.+)")
         private const val KEY_LABEL = "label"
         private const val LABEL_OFFSET = 2
+        private const val PAGE_FETCH_BATCH_INTERVAL_MS = 1500L
         private const val PAYLOAD_STATE = 0
         private const val TYPE_KEYWORD = 5
         private const val TYPE_HAS_UPDATE = 6
