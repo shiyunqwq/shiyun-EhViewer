@@ -30,6 +30,26 @@ object EhFilter {
     private val mCommenterFilterList: MutableList<Filter> = ArrayList()
     private val mCommentFilterList: MutableList<Filter> = ArrayList()
 
+    private data class CompiledTagToken(
+        val namespace: String?,
+        val name: String,
+    )
+
+    private data class CompiledConditionalRule(
+        val required: List<CompiledTagToken>,
+        val excluded: List<CompiledTagToken>,
+    )
+
+    private val CONDITIONAL_SPLIT_REGEX = Regex("""(?=(?:^|\s)[+-])""")
+
+    // Pre-compiled O(1) lookup caches rebuilt only when filters change
+    private var mEnabledTitles: Array<String> = emptyArray()
+    private var mEnabledUploaders: HashSet<String> = HashSet()
+    private var mEnabledExactTags: HashSet<String> = HashSet()
+    private var mEnabledBareTags: HashSet<String> = HashSet()
+    private var mEnabledConditionalTagRules: List<CompiledConditionalRule> = emptyList()
+    private var mEnabledTagNamespaces: HashSet<String> = HashSet()
+
     const val MODE_TITLE = 0
     const val MODE_UPLOADER = 1
     const val MODE_TAG = 2
@@ -70,6 +90,76 @@ object EhFilter {
             }
             i++
         }
+        rebuildCacheLocked()
+    }
+
+    private fun compileTagToken(raw: String): CompiledTagToken? {
+        val clean = cleanTagToken(raw)
+        if (clean.isEmpty()) return null
+        val index = clean.indexOf(':')
+        return if (index < 0) {
+            CompiledTagToken(null, clean)
+        } else {
+            val ns = clean.substring(0, index).trim().ifEmpty { null }
+            val name = clean.substring(index + 1).trim()
+            if (name.isEmpty()) null else CompiledTagToken(ns, name)
+        }
+    }
+
+    private fun rebuildCacheLocked() {
+        val titles = ArrayList<String>(mTitleFilterList.size)
+        for (f in mTitleFilterList) {
+            val text = f.text
+            if (f.enable == true && !text.isNullOrEmpty()) {
+                titles.add(text.lowercase(Locale.ROOT))
+            }
+        }
+        mEnabledTitles = titles.toTypedArray()
+
+        val uploaders = HashSet<String>(mUploaderFilterList.size * 2)
+        for (f in mUploaderFilterList) {
+            val text = f.text
+            if (f.enable == true && !text.isNullOrEmpty()) {
+                uploaders.add(text)
+            }
+        }
+        mEnabledUploaders = uploaders
+
+        val exactTags = HashSet<String>(mTagFilterList.size * 2)
+        val bareTags = HashSet<String>(mTagFilterList.size)
+        val conditionalRules = ArrayList<CompiledConditionalRule>()
+        for (f in mTagFilterList) {
+            if (f.enable != true) continue
+            val raw = f.text
+            if (raw.isNullOrBlank()) continue
+            val parsed = parseConditionalTagRule(raw)
+            if (parsed == null) {
+                val token = compileTagToken(raw) ?: continue
+                if (token.namespace != null) {
+                    exactTags.add("${token.namespace}:${token.name}")
+                } else {
+                    bareTags.add(token.name)
+                }
+            } else {
+                val reqTokens = parsed.first.mapNotNull { compileTagToken(it) }
+                if (reqTokens.isNotEmpty()) {
+                    val excTokens = parsed.second.mapNotNull { compileTagToken(it) }
+                    conditionalRules.add(CompiledConditionalRule(reqTokens, excTokens))
+                }
+            }
+        }
+        mEnabledExactTags = exactTags
+        mEnabledBareTags = bareTags
+        mEnabledConditionalTagRules = conditionalRules
+
+        val namespaces = HashSet<String>(mTagNamespaceFilterList.size * 2)
+        for (f in mTagNamespaceFilterList) {
+            val text = f.text
+            if (f.enable == true && !text.isNullOrEmpty()) {
+                namespaces.add(text.trim().lowercase(Locale.ROOT))
+            }
+        }
+        mEnabledTagNamespaces = namespaces
     }
 
     val titleFilterList: List<Filter>
@@ -152,12 +242,14 @@ object EhFilter {
 
             else -> Log.d(TAG, "Unknown mode: " + filter.mode)
         }
+        rebuildCacheLocked()
         return true
     }
 
     @Synchronized
     fun triggerFilter(filter: Filter) {
         EhDB.triggerFilter(filter)
+        rebuildCacheLocked()
     }
 
     @Synchronized
@@ -172,10 +264,11 @@ object EhFilter {
             MODE_COMMENT -> mCommentFilterList.remove(filter)
             else -> Log.d(TAG, "Unknown mode: " + filter.mode)
         }
+        rebuildCacheLocked()
     }
 
     @Synchronized
-    fun needTitles(): Boolean = mTitleFilterList.any { it.enable == true }
+    fun needTitles(): Boolean = mEnabledTitles.isNotEmpty()
 
     @Synchronized
     fun hasTitleFilter(text: String): Boolean {
@@ -195,36 +288,40 @@ object EhFilter {
     }
 
     @Synchronized
-    fun needTags(): Boolean = mTagFilterList.isNotEmpty() || mTagNamespaceFilterList.isNotEmpty()
+    fun needTags(): Boolean =
+        mEnabledExactTags.isNotEmpty() ||
+            mEnabledBareTags.isNotEmpty() ||
+            mEnabledConditionalTagRules.isNotEmpty() ||
+            mEnabledTagNamespaces.isNotEmpty()
 
     @Synchronized
-    fun needFullTags(): Boolean =
-        mTagFilterList.any { it.enable == true } || mTagNamespaceFilterList.any { it.enable == true }
+    fun needConditionalTags(): Boolean = mEnabledConditionalTagRules.isNotEmpty()
+
+    @Synchronized
+    fun needFullTags(): Boolean = mEnabledConditionalTagRules.isNotEmpty()
 
     @Synchronized
     fun filterTitle(info: GalleryInfo?): Boolean {
         if (null == info) {
             return false
         }
+        val patterns = mEnabledTitles
+        if (patterns.isEmpty()) {
+            return true
+        }
 
-        // Check both English and Japanese titles with literal symbol preservation
-        val title = info.title
-        val titleJpn = info.titleJpn
-        val filters: List<Filter> = mTitleFilterList
-        if (filters.isNotEmpty() && (!title.isNullOrEmpty() || !titleJpn.isNullOrEmpty())) {
-            var i = 0
-            val n = filters.size
-            while (i < n) {
-                val f = filters[i]
-                val pattern = f.text
-                if (f.enable == true && !pattern.isNullOrEmpty()) {
-                    if ((!title.isNullOrEmpty() && title.contains(pattern, ignoreCase = true)) ||
-                        (!titleJpn.isNullOrEmpty() && titleJpn.contains(pattern, ignoreCase = true))
-                    ) {
-                        return false
-                    }
-                }
-                i++
+        // Pre-lowercase once per gallery instead of case-folding on every pattern
+        val titleLower = info.title?.takeIf { it.isNotEmpty() }?.lowercase(Locale.ROOT)
+        val titleJpnLower = info.titleJpn?.takeIf { it.isNotEmpty() }?.lowercase(Locale.ROOT)
+        if (titleLower == null && titleJpnLower == null) {
+            return true
+        }
+
+        for (pattern in patterns) {
+            if ((titleLower != null && titleLower.contains(pattern)) ||
+                (titleJpnLower != null && titleJpnLower.contains(pattern))
+            ) {
+                return false
             }
         }
         return true
@@ -235,21 +332,10 @@ object EhFilter {
         if (null == info) {
             return false
         }
-
-        // Uploader
-        val uploader = info.uploader
-        val filters: List<Filter> = mUploaderFilterList
-        if (null != uploader && filters.isNotEmpty()) {
-            var i = 0
-            val n = filters.size
-            while (i < n) {
-                if (filters[i].enable!! && uploader == filters[i].text) {
-                    return false
-                }
-                i++
-            }
-        }
-        return true
+        val uploader = info.uploader ?: return true
+        val uploaders = mEnabledUploaders
+        if (uploaders.isEmpty()) return true
+        return !uploaders.contains(uploader)
     }
 
     private fun normalizeRuleInput(raw: String): String = raw
@@ -265,44 +351,6 @@ object EhFilter {
         .trim('"', '\'')
         .removeSuffix("$")
         .trim()
-
-    private fun matchTag(tag: String?, filter: String?): Boolean {
-        if (null == tag || null == filter) {
-            return false
-        }
-        val cleanTag = tag.trim().lowercase(Locale.ROOT)
-        val cleanFilter = cleanTagToken(filter)
-        if (cleanTag.isEmpty() || cleanFilter.isEmpty()) return false
-
-        val tagNamespace: String?
-        val tagName: String
-        val filterNamespace: String?
-        val filterName: String
-        var index = cleanTag.indexOf(':')
-        if (index < 0) {
-            tagNamespace = null
-            tagName = cleanTag
-        } else {
-            tagNamespace = cleanTag.substring(0, index).trim()
-            tagName = cleanTag.substring(index + 1).trim()
-        }
-        index = cleanFilter.indexOf(':')
-        if (index < 0) {
-            filterNamespace = null
-            filterName = cleanFilter
-        } else {
-            filterNamespace = cleanFilter.substring(0, index).trim()
-            filterName = cleanFilter.substring(index + 1).trim()
-        }
-        return if (null != tagNamespace &&
-            null != filterNamespace &&
-            tagNamespace != filterNamespace
-        ) {
-            false
-        } else {
-            tagName == filterName
-        }
-    }
 
     private fun translateSingleTag(raw: String): String {
         val index = raw.indexOf(':')
@@ -336,7 +384,7 @@ object EhFilter {
 
         val required = ArrayList<String>()
         val excluded = ArrayList<String>()
-        val parts = trimmed.split(Regex("""(?=(?:^|\s)[+-])"""))
+        val parts = trimmed.split(CONDITIONAL_SPLIT_REGEX)
         for (rawPart in parts) {
             val part = rawPart.trim()
             if (part.isEmpty()) continue
@@ -358,31 +406,43 @@ object EhFilter {
         return if (required.isEmpty() && excluded.isEmpty()) null else Pair(required, excluded)
     }
 
-    private fun matchTagRule(tags: Array<String>, filterText: String?): Boolean {
-        val parsed = parseConditionalTagRule(filterText)
-        if (parsed == null) {
-            for (tag in tags) {
-                if (matchTag(tag, filterText)) return true
-            }
+    private fun matchesCompiledToken(
+        tagExactSet: HashSet<String>,
+        tagNameSet: HashSet<String>,
+        token: CompiledTagToken,
+    ): Boolean = if (token.namespace != null) {
+        tagExactSet.contains("${token.namespace}:${token.name}")
+    } else {
+        tagNameSet.contains(token.name)
+    }
+
+    /**
+     * Fast pre-API check using only plain tags & namespaces (safe even on partial HTML tags).
+     */
+    @Synchronized
+    fun filterPlainTagAndNamespace(info: GalleryInfo?): Boolean {
+        if (null == info) {
             return false
         }
-        val (required, excluded) = parsed
-        if (required.isEmpty()) return false
-        for (req in required) {
-            var found = false
-            for (tag in tags) {
-                if (matchTag(tag, req)) {
-                    found = true
-                    break
-                }
-            }
-            if (!found) return false
+        val tags = info.simpleTags ?: return true
+        val exactSet = mEnabledExactTags
+        val bareSet = mEnabledBareTags
+        val nsSet = mEnabledTagNamespaces
+        if (exactSet.isEmpty() && bareSet.isEmpty() && nsSet.isEmpty()) {
+            return true
         }
-        for (exc in excluded) {
-            for (tag in tags) {
-                if (matchTag(tag, exc)) {
-                    return false
-                }
+        for (rawTag in tags) {
+            val clean = rawTag.trim().lowercase(Locale.ROOT)
+            if (clean.isEmpty()) continue
+            val colon = clean.indexOf(':')
+            if (colon < 0) {
+                if (bareSet.contains(clean)) return false
+            } else {
+                val ns = clean.substring(0, colon).trim()
+                val name = clean.substring(colon + 1).trim()
+                if (nsSet.contains(ns)) return false
+                if (bareSet.contains(name)) return false
+                if (exactSet.contains("$ns:$name")) return false
             }
         }
         return true
@@ -393,35 +453,59 @@ object EhFilter {
         if (null == info) {
             return false
         }
+        val tags = info.simpleTags ?: return true
+        val exactSet = mEnabledExactTags
+        val bareSet = mEnabledBareTags
+        val conditionalRules = mEnabledConditionalTagRules
+        if (exactSet.isEmpty() && bareSet.isEmpty() && conditionalRules.isEmpty()) {
+            return true
+        }
 
-        // Tag
-        val tags = info.simpleTags
-        val filters: List<Filter> = mTagFilterList
-        if (null != tags && filters.isNotEmpty()) {
-            var i = 0
-            val n = filters.size
-            while (i < n) {
-                if (filters[i].enable!! && matchTagRule(tags, filters[i].text)) {
+        val tagExactSet = if (conditionalRules.isNotEmpty()) HashSet<String>(tags.size * 2) else null
+        val tagNameSet = if (conditionalRules.isNotEmpty()) HashSet<String>(tags.size * 2) else null
+
+        for (rawTag in tags) {
+            val clean = rawTag.trim().lowercase(Locale.ROOT)
+            if (clean.isEmpty()) continue
+            val colon = clean.indexOf(':')
+            if (colon < 0) {
+                if (bareSet.contains(clean)) return false
+                tagNameSet?.add(clean)
+            } else {
+                val ns = clean.substring(0, colon).trim()
+                val name = clean.substring(colon + 1).trim()
+                if (bareSet.contains(name)) return false
+                val normalized = "$ns:$name"
+                if (exactSet.contains(normalized)) return false
+                tagExactSet?.add(normalized)
+                tagNameSet?.add(name)
+            }
+        }
+
+        if (conditionalRules.isNotEmpty() && tagExactSet != null && tagNameSet != null) {
+            for (rule in conditionalRules) {
+                var allRequiredMatched = true
+                for (req in rule.required) {
+                    if (!matchesCompiledToken(tagExactSet, tagNameSet, req)) {
+                        allRequiredMatched = false
+                        break
+                    }
+                }
+                if (!allRequiredMatched) continue
+
+                var anyExcludedMatched = false
+                for (exc in rule.excluded) {
+                    if (matchesCompiledToken(tagExactSet, tagNameSet, exc)) {
+                        anyExcludedMatched = true
+                        break
+                    }
+                }
+                if (!anyExcludedMatched) {
                     return false
                 }
-                i++
             }
         }
         return true
-    }
-
-    private fun matchTagNamespace(tag: String?, filter: String?): Boolean {
-        if (null == tag || null == filter) {
-            return false
-        }
-        val tagNamespace: String
-        val index = tag.indexOf(':')
-        return if (index >= 0) {
-            tagNamespace = tag.substring(0, index)
-            tagNamespace == filter
-        } else {
-            false
-        }
     }
 
     @Synchronized
@@ -429,18 +513,14 @@ object EhFilter {
         if (null == info) {
             return false
         }
-        val tags = info.simpleTags
-        val filters: List<Filter> = mTagNamespaceFilterList
-        if (null != tags && filters.isNotEmpty()) {
-            for (tag in tags) {
-                var i = 0
-                val n = filters.size
-                while (i < n) {
-                    if (filters[i].enable!! && matchTagNamespace(tag, filters[i].text)) {
-                        return false
-                    }
-                    i++
-                }
+        val tags = info.simpleTags ?: return true
+        val nsSet = mEnabledTagNamespaces
+        if (nsSet.isEmpty()) return true
+        for (rawTag in tags) {
+            val colon = rawTag.indexOf(':')
+            if (colon > 0) {
+                val ns = rawTag.substring(0, colon).trim().lowercase(Locale.ROOT)
+                if (nsSet.contains(ns)) return false
             }
         }
         return true
@@ -451,6 +531,8 @@ object EhFilter {
         if (null == commenter) {
             return false
         }
+
+        // Commenter
         val filters: List<Filter> = mCommenterFilterList
         if (filters.isNotEmpty()) {
             var i = 0
@@ -470,6 +552,8 @@ object EhFilter {
         if (null == comment) {
             return false
         }
+
+        // Comment
         val filters: List<Filter> = mCommentFilterList
         if (filters.isNotEmpty()) {
             var i = 0

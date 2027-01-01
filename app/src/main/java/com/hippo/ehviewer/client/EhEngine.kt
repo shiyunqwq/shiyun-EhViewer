@@ -182,11 +182,16 @@ object EhEngine {
         literalTitleTokens: List<String> = emptyList(),
         disableTitleFilter: Boolean = false,
     ) {
-        // Filter title and uploader
+        // Fast pre-API filter: remove galleries already matched by HTML title, uploader, plain tags, or tag namespaces
         if (filter) {
             list.removeAll {
-                (!disableTitleFilter && !sEhFilter.filterTitle(it)) || !sEhFilter.filterUploader(it)
+                (!disableTitleFilter && !sEhFilter.filterTitle(it)) ||
+                    !sEhFilter.filterUploader(it) ||
+                    !sEhFilter.filterPlainTagAndNamespace(it)
             }
+        }
+        if (list.isEmpty()) {
+            return
         }
         var hasTags = false
         var hasPages = false
@@ -206,9 +211,9 @@ object EhEngine {
                 hasMissingTitleJpn = true
             }
         }
-        val needBothTitles = (filter && !disableTitleFilter && sEhFilter.needTitles()) || literalTitleTokens.isNotEmpty()
-        val needApi = (filter && (sEhFilter.needFullTags() || (sEhFilter.needTags() && !hasTags))) ||
-            (needBothTitles && hasMissingTitleJpn) ||
+        // Only pay the extra API round-trip when truly needed (conditional rules, thumbnail mode without tags, local short-term search, pages/rated)
+        val needApi = (filter && (sEhFilter.needConditionalTags() || (sEhFilter.needTags() && !hasTags))) ||
+            (literalTitleTokens.isNotEmpty() && hasMissingTitleJpn) ||
             (Settings.showGalleryPages && !hasPages) ||
             hasRated
         if (needApi) {
