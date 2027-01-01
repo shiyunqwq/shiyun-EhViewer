@@ -35,7 +35,7 @@ object EhFilter {
     const val MODE_TAG = 2
     const val MODE_TAG_NAMESPACE = 3
     const val MODE_COMMENTER = 4
-    private const val MODE_COMMENT = 5
+    const val MODE_COMMENT = 5
     private val TAG = EhFilter::class.java.simpleName
 
     init {
@@ -262,7 +262,7 @@ object EhFilter {
         .lowercase(Locale.ROOT)
 
     private fun cleanTagToken(raw: String): String = normalizeRuleInput(raw)
-        .trim('"', ''')
+        .trim('"', '\'')
         .removeSuffix("$")
         .trim()
 
